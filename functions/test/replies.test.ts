@@ -25,7 +25,7 @@ describe('antwoorden: ophalen door Claude', () => {
   it('maakt kaarten aan als open, herkent de klant en voorkomt dubbele', async () => {
     const { deps, repo, auth } = await withToken()
     const first = await call(deps, 'POST', '/replies', { replies: [incoming()] }, auth)
-    expect(first.body).toEqual({ created: 1, updated: 0, reopened: 0, skipped: 0 })
+    expect(first.body).toEqual({ created: 1, updated: 0, reopened: 0, closed: 0, skipped: 0 })
     const [r] = await repo.listReplies(UID)
     expect(r).toMatchObject({ status: 'open', projectId: 'wehkamp', draft: 'Donderdag kan ik.', draftEdited: false })
     const again = await call(deps, 'POST', '/replies', { replies: [incoming({ draft: 'Vrijdag kan ik.' })] }, auth)
@@ -205,12 +205,12 @@ describe('antwoorden: emoji', () => {
 
   it('Claude kan reacties en bericht-id meegeven; een ronde zonder reacties laat ze staan', async () => {
     const ctx = await withToken()
-    const msg = { author: 'Rick', text: 'Wanneer kan het?', at: '2026-11-18T09:00:00Z', id: '1700000000.0001', reactions: [{ emoji: '👍', count: 2, mine: true }] }
+    const msg = { author: 'Rick', text: 'Wanneer kan het?', at: '2026-11-18T09:00:00Z', id: '1700000000.0001', reactions: [{ emoji: '👍', count: 2, mine: false }] }
     await call(ctx.deps, 'POST', '/replies', { replies: [incoming({ messages: [msg] })] }, ctx.auth)
     // De scan van meldingsmails kent geen id en geen reacties.
     await call(ctx.deps, 'POST', '/replies', { replies: [incoming({ messages: [{ author: 'Rick', text: 'Wanneer kan het?', at: '2026-11-18T09:00:00Z' }] })] }, ctx.auth)
     const [r] = await ctx.repo.listReplies(UID)
-    expect(r.messages[0]).toMatchObject({ id: '1700000000.0001', reactions: [{ emoji: '👍', count: 2, mine: true }] })
+    expect(r.messages[0]).toMatchObject({ id: '1700000000.0001', reactions: [{ emoji: '👍', count: 2, mine: false }] })
   })
 
   it('verzendscript: wachtrij ophalen, ook van een afgehandelde kaart', async () => {

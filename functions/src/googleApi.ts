@@ -5,6 +5,7 @@
 //   https://developers.google.com/workspace/chat/api/reference/rest/v1/spaces/list
 //   https://developers.google.com/workspace/chat/api/reference/rest/v1/spaces.messages/list
 //   https://developers.google.com/workspace/chat/api/reference/rest/v1/spaces.messages.reactions/create
+//   https://developers.google.com/workspace/chat/api/reference/rest/v1/spaces.messages.reactions/list (mag met chat.messages.readonly)
 import { HttpError } from './errors'
 import type { Fetch } from './googleAuth'
 
@@ -116,6 +117,8 @@ export interface GoogleApi {
   createMessage(space: string, text: string, thread?: string): Promise<ChatMessage>
   /** Emoji (unicode) op een bericht zetten als de gebruiker. `message` = `spaces/X/messages/Y`. */
   createReaction(message: string, unicode: string): Promise<void>
+  /** De emoji die `userId` (zonder `users/`) op een bericht zette. Een eigen emoji als `:naam:`. */
+  listUserReactions(message: string, userId: string): Promise<ChatEmoji[]>
   /** Ids van mail-threads die bij een zoekopdracht in Gmail-taal horen (nieuwste eerst), hooguit `max`. */
   listMailThreads(query: string, max: number): Promise<string[]>
   /** Eén mail-thread: `metadata` = alleen kopregels en labels, `full` = met de tekst. */
@@ -189,6 +192,11 @@ export function createGoogleApi(accessToken: string, fetchImpl: Fetch = fetch): 
       const msg = body.error?.message ?? `status ${res.status}`
       if (res.status === 403) throw new HttpError(502, 'google_forbidden', `Google weigerde de emoji: ${msg}`)
       throw new HttpError(502, 'google_unavailable', `Google gaf een fout: ${msg}`)
+    },
+
+    listUserReactions: async (message, userId) => {
+      const list = await paged<{ emoji?: ChatEmoji }>(`${CHAT}/${message}/reactions`, { pageSize: '200', filter: `user.name = "users/${userId}"` }, 'reactions')
+      return list.map((r) => r.emoji).filter((e): e is ChatEmoji => Boolean(e))
     },
 
     listMembers: async (space) => {

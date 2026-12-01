@@ -24,7 +24,12 @@ Beperking bij Teams en Slack: de server ziet alleen wat als meldingsmail binnenk
 
 **Aansluiten op bestaande kaarten** (`alignWithExisting`): hoort een vondst bij een kaart die er al staat (zelfde mail-thread, chat, Teams-gesprek of Slack-kanaal), dan wordt die kaart bijgewerkt. Naam, verzendadres, concept en uitleg van Claude blijven staan.
 
-**Vanzelf weg** (`closeAnswered`): een open kaart voor Google Chat of mail gaat naar `dismissed` zodra de scan ziet dat jij in dat gesprek hebt gereageerd ná het laatste bericht van de ander. Een kaart waarvan jij het antwoord hebt aangepast blijft staan. Voor Teams en Slack kan de server dit niet zien; daar klik je Negeren. Een mailkaart van de scan zelf (zonder concept) gaat ook weg als de scan de thread opnieuw leest en er geen openstaande mail meer in ziet.
+**Vanzelf weg** (`closeAnswered`, sinds 2026-12-01 ook bij emoji): een open kaart voor Google Chat of mail gaat naar `dismissed` zodra de scan ziet dat jij in dat gesprek hebt gereageerd ná het laatste bericht van de ander, of (Chat) een emoji op dat laatste bericht zette. Ook als je het concept had aangepast. Een mailkaart van de scan zelf (zonder concept) gaat ook weg als de scan de thread opnieuw leest en er geen openstaande mail meer in ziet.
+
+- **Emoji in Google Chat**: de optelling onder een bericht zegt niet wie de emoji gaf. Daarom vraagt de scan per bericht wie het waren (`listUserReactions`, `reactions.list` met filter `user.name = "users/<jij>"`; mag met de bestaande scope `chat.messages.readonly`). Alleen voor het laatste bericht van de ander in gesprekken die op jou lijken te wachten, en alleen als er emoji onder staan (hooguit 40 per ronde). Code: `readMyReactions` en `lastOtherMessage` in `chatScan.ts`.
+- **Emoji vanuit de app** tellen hier niet: na zo'n emoji vraagt de kaart zelf "Klaar met dit gesprek?", en "Ik antwoord ook" moet dan open blijven. Herkend aan de wachtrij van de kaart (`reactionQueue`).
+- **Slack, Teams en Airtable** ziet de server niet. Daar ruimt Claude op in de uurronde (skill `/chats-ophalen`, "Opruimen"): leest het gesprek en haalt beantwoorde kaarten weg met de MCP-tool `close_replies`.
+- **Ook bij aanleveren** (`mergeReply` → `answeredByMe` in `src/data/replies.ts`): staat er in de aangeleverde berichten na het laatste bericht van een ander een bericht van jou (`mine`), of een emoji van jou (`reactions[].mine`) op dat laatste bericht, dan komt er geen kaart, gaat een open kaart weg (`closed` in de telling) en gaat er niets weer open.
 
 ## De kaart
 
@@ -86,7 +91,7 @@ Een nieuwe ronde van Claude of van de scan (`mergeReply` in `src/data/replies.ts
 
 | Methode | Pad | Wie | Wat |
 |---|---|---|---|
-| POST | `/api/replies` | token of app | `{replies: IncomingReply[]}` → `{created, updated, reopened, skipped}` |
+| POST | `/api/replies` | token of app | `{replies: IncomingReply[]}` → `{created, updated, reopened, closed, skipped}` |
 | GET | `/api/replies?status=approved&channel=teams,slack` | token of app | wachtrij voor het script |
 | POST | `/api/replies/:id/result` | token | `{status: 'sending'|'sent'|'failed', error?}`; alleen approved→sending→sent/failed |
 | POST | `/api/replies/:id/send` | alleen app (ID-token) | `{text}` → Google Chat versturen |

@@ -208,15 +208,84 @@ describe('antwoorden-scan: Google Chat', () => {
     expect(card.messages.at(-1)?.text).toBe('Top, en de planning?')
   })
 
-  it('laat een kaart staan waarvan jij het antwoord zelf hebt aangepast', async () => {
+  it('haalt ook een kaart weg waarvan jij het concept had aangepast, als je in de chat zelf antwoordde', async () => {
     const d = data()
     const ctx = scanSetup(d)
     await runReplyScan(depsOf(ctx), UID)
     const [card] = await dmCards(ctx)
     await ctx.repo.saveReply(UID, { ...card, draft: 'Mijn eigen tekst', draftEdited: true })
     d.messages['spaces/DM1'].push(msg('spaces/DM1', MEU, '11:00'))
+    expect((await runReplyScan(depsOf(ctx), UID)).closed).toBe(1)
+    expect((await dmCards(ctx))[0]).toMatchObject({ status: 'dismissed' })
+  })
+
+  it('een emoji van jou (volgens Google) op het laatste bericht telt als reactie: geen kaart', async () => {
+    const d = data()
+    const m = d.messages['spaces/DM1'][0]
+    m.emojiReactionSummaries = [{ emoji: { unicode: '👍' }, reactionCount: 1 }]
+    const ctx = scanSetup({ ...d, myReactions: { [m.name!]: ['👍'] } })
+    await runReplyScan(depsOf(ctx), UID)
+    expect(await dmCards(ctx)).toEqual([])
+    // ook in een space: emoji op de vermelding
+    const d2 = data()
+    const r = d2.messages['spaces/ROOM1'][0]
+    r.emojiReactionSummaries = [{ emoji: { unicode: '👀' }, reactionCount: 2 }]
+    const ctx2 = scanSetup({ ...d2, myReactions: { [r.name!]: ['👀'] } })
+    await runReplyScan(depsOf(ctx2), UID)
+    expect((await ctx2.repo.listReplies(UID)).filter((x) => x.target.space === 'spaces/ROOM1')).toEqual([])
+  })
+
+  it('alleen emoji van anderen: de kaart blijft; Google wordt alleen gevraagd bij berichten met emoji', async () => {
+    const d = data()
+    const m = d.messages['spaces/DM1'][0]
+    m.emojiReactionSummaries = [{ emoji: { unicode: '👍' }, reactionCount: 1 }]
+    const ctx = scanSetup(d)
+    await runReplyScan(depsOf(ctx), UID)
+    expect(await dmCards(ctx)).toHaveLength(1)
+    expect(ctx.lookedUp).toEqual([m.name])
+  })
+
+  it('haalt een open kaart weg zodra jij in Chat zelf een emoji zette', async () => {
+    const d = data()
+    const fake: { myReactions?: Record<string, string[]> } = {}
+    const ctx = scanSetup(Object.assign(d, fake))
+    await runReplyScan(depsOf(ctx), UID)
+    expect((await dmCards(ctx))[0].status).toBe('open')
+    const m = d.messages['spaces/DM1'][0]
+    m.emojiReactionSummaries = [{ emoji: { unicode: '🙏' }, reactionCount: 1 }]
+    ;(d as typeof d & { myReactions?: Record<string, string[]> }).myReactions = { [m.name!]: ['🙏'] }
+    expect((await runReplyScan(depsOf(ctx), UID)).closed).toBe(1)
+    expect((await dmCards(ctx))[0].status).toBe('dismissed')
+  })
+
+  it('een emoji die je vanuit de app zette laat de kaart open (de kaart vroeg zelf al "Klaar met dit gesprek?")', async () => {
+    const d = data()
+    const ctx = scanSetup(d)
+    await runReplyScan(depsOf(ctx), UID)
+    const [card] = await dmCards(ctx)
+    const m = d.messages['spaces/DM1'][0]
+    await ctx.repo.saveReply(UID, {
+      ...card,
+      reactionQueue: [{ id: 'q1', emoji: '👍', messageId: m.name!, messageText: '', messageAuthor: 'Anna de Vries', messageAt: null, status: 'sent', error: null, createdAt: '2026-11-18T09:00:00Z', doneAt: '2026-11-18T09:00:01Z' }],
+    })
+    m.emojiReactionSummaries = [{ emoji: { unicode: '👍' }, reactionCount: 1 }]
+    ;(d as typeof d & { myReactions?: Record<string, string[]> }).myReactions = { [m.name!]: ['👍'] }
     expect((await runReplyScan(depsOf(ctx), UID)).closed).toBe(0)
-    expect((await dmCards(ctx))[0]).toMatchObject({ status: 'open', draft: 'Mijn eigen tekst' })
+    expect((await dmCards(ctx))[0].status).toBe('open')
+  })
+
+  it('kijkt ook open kaarten na van vóór het leesvenster (3 dagen): emoji van jou → weg', async () => {
+    const ctx = scanSetup({ spaces: [], messages: {}, myReactions: {} })
+    const old = { name: 'spaces/MAX/messages/q1', sender: ANNA, createTime: '2026-11-10T13:39:58Z', text: '@Nino kun jij deze vraag oppakken?', thread: { name: 'spaces/MAX/threads/q1' }, emojiReactionSummaries: [{ emoji: { unicode: '👍' }, reactionCount: 1 }] }
+    await ctx.service.saveReplies(UID, [
+      { channel: 'gchat', externalId: 'spaces/MAX/threads/q1', title: 'Maxeda', who: 'Anna', target: { space: 'spaces/MAX', thread: 'spaces/MAX/threads/q1' }, messages: [{ author: 'Anna', text: old.text, at: old.createTime, id: old.name }], draft: 'Pak ik op!' },
+    ])
+    // zonder emoji van jou blijft hij staan
+    const ctx2 = { ...ctx, ...(() => { const f = scanSetup({ messages: { 'spaces/MAX': [old] } }); return { google: f.google } })() }
+    expect((await runReplyScan(depsOf(ctx2 as typeof ctx), UID)).closed).toBe(0)
+    const ctx3 = { ...ctx, ...(() => { const f = scanSetup({ messages: { 'spaces/MAX': [old] }, myReactions: { [old.name]: ['👍'] } }); return { google: f.google } })() }
+    expect((await runReplyScan(depsOf(ctx3 as typeof ctx), UID)).closed).toBe(1)
+    expect((await ctx.repo.listReplies(UID))[0].status).toBe('dismissed')
   })
 
   it('ruimt de oude "Reageren op"-voorstellen van de chatscan op; voorstellen van Claude blijven', async () => {

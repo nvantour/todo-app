@@ -21,7 +21,7 @@ describe('MCP-tools', () => {
   it('biedt precies de afgesproken tools aan', async () => {
     const { client } = await connect()
     const names = (await client.listTools()).tools.map((t) => t.name).sort()
-    expect(names).toEqual(['add_todo', 'complete_todo', 'get_brief', 'list_projects', 'list_reaction_queue', 'list_replies', 'list_send_queue', 'list_todos', 'report_reaction_result', 'report_reply_result', 'save_reply_drafts', 'schedule_todo', 'suggest_todo', 'update_todo'])
+    expect(names).toEqual(['add_todo', 'close_replies', 'complete_todo', 'get_brief', 'list_projects', 'list_reaction_queue', 'list_replies', 'list_send_queue', 'list_todos', 'report_reaction_result', 'report_reply_result', 'save_reply_drafts', 'schedule_todo', 'suggest_todo', 'update_todo'])
   })
 
   it('geeft in de beschrijvingen de afspraak add_todo / suggest_todo mee', async () => {
@@ -49,6 +49,21 @@ describe('MCP-tools', () => {
     expect(saved).toMatchObject({ created: 0, updated: 1 })
     expect(await repo.listReplies(UID)).toHaveLength(1)
     expect((await call('list_replies', {})).json().replies[0].hasDraft).toBe(true)
+  })
+
+  it('close_replies: Claude haalt een kaart weg waar Nino zelf al reageerde; alleen open of mislukte kaarten', async () => {
+    const { call, service, repo } = await connect()
+    await service.saveReplies(UID, [
+      { channel: 'slack', externalId: 'slack:C1:1', title: '#kanaal', who: 'Ewald', target: { channel: 'C1', ts: '1' }, messages: [{ author: 'Ewald', text: 'Looks good', at: '2026-11-27T14:32:03Z' }], draft: 'Thanks!' },
+    ])
+    const [card] = await repo.listReplies(UID)
+    expect((await call('close_replies', { ids: [card.id, 'bestaat-niet'] })).json()).toEqual({ closed: [card.id], skipped: [{ id: 'bestaat-niet', reason: 'bestaat niet' }] })
+    expect((await repo.listReplies(UID))[0].status).toBe('dismissed')
+    expect((await call('close_replies', { ids: [card.id] })).json().skipped[0].reason).toBe('status is dismissed')
+    // save_reply_drafts met Nino's eigen antwoord erin maakt geen nieuwe kaart
+    const saved = (await call('save_reply_drafts', { replies: [{ channel: 'slack', externalId: 'slack:C1:2', title: '#kanaal', who: 'Ewald', target: { channel: 'C1', ts: '2' }, messages: [{ author: 'Ewald', text: 'Klaar?', at: '2026-11-27T14:00:00Z' }, { author: 'Nino', text: 'Ja', at: '2026-11-27T15:00:00Z', mine: true }], draft: 'x' }] })).json()
+    expect(saved).toMatchObject({ created: 0, skipped: 1 })
+    expect(await repo.listReplies(UID)).toHaveLength(1)
   })
 
   it('emoji-wachtrij: Claude ziet alleen wat Nino aanklikte en meldt het resultaat', async () => {

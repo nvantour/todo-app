@@ -5,7 +5,7 @@
 import type { IncomingReply } from '../../src/data/replies'
 import type { Reply } from '../../src/model/types'
 import type { ScanDeps, ScanResult } from './calendarScan'
-import { CHAT_DAYS, chatAnswered, chatCards, lastOtherAt, pool, readChats, type SpaceMessages } from './chatScan'
+import { CHAT_DAYS, chatAnswered, chatCards, lastOtherAt, pool, readChats, readForOpenCards, readMyReactions, type MyReactions, type SpaceMessages } from './chatScan'
 import { HttpError } from './errors'
 import { hasChat, hasMail } from './google'
 import type { GmailThread, GoogleApi } from './googleApi'
@@ -141,7 +141,8 @@ export function alignWithExisting(card: IncomingReply, existing: Reply[]): Incom
 }
 
 /**
- * Kaarten weghalen waar jij in het gesprek zelf al op hebt gereageerd. Een aangepast concept blijft staan.
+ * Kaarten weghalen waar jij in het gesprek zelf al op hebt gereageerd (bericht, of in Chat een emoji). Ook als je
+ * het concept in de app had aangepast: je hebt het gesprek elders al afgehandeld.
  * Een mailkaart van de scan zelf (zonder concept) gaat ook weg als de scan die thread deze ronde heeft gelezen
  * en er geen openstaande mail meer in ziet (het gesprek liep zonder jou verder, of het bleek een melding).
  */
@@ -149,15 +150,15 @@ async function closeAnswered(
   repo: Repo,
   uid: string,
   api: GoogleApi,
-  ctx: { before: Reply[]; touched: Set<string>; chat: SpaceMessages[] | null; mail: MailRead | null; meId: string; meEmail: string; stamp: string },
+  ctx: { before: Reply[]; touched: Set<string>; chat: SpaceMessages[] | null; myReactions: MyReactions; mail: MailRead | null; meId: string; meEmail: string; stamp: string },
   onError?: (e: unknown) => void,
 ): Promise<number> {
   let closed = 0
   let rechecked = 0
   for (const r of ctx.before) {
-    if (r.status !== 'open' || r.draftEdited || ctx.touched.has(`${r.channel}|${r.externalId}`)) continue
+    if (r.status !== 'open' || ctx.touched.has(`${r.channel}|${r.externalId}`)) continue
     let answered = false
-    if (r.channel === 'gchat' && ctx.chat) answered = chatAnswered(r, ctx.chat, ctx.meId)
+    if (r.channel === 'gchat' && ctx.chat) answered = chatAnswered(r, ctx.chat, ctx.meId, ctx.myReactions)
     if (r.channel === 'mail' && ctx.mail) {
       const id = r.target.threadId ?? r.externalId.replace(/^gmail:/, '')
       let thread = ctx.mail.threads.get(id)
@@ -203,11 +204,18 @@ export async function runReplyScan(deps: ScanDeps, uid: string): Promise<ReplySc
     const problems: string[] = []
     const cards: IncomingReply[] = []
     let chat: SpaceMessages[] | null = null
+    /** Gelezen chats plus oudere berichten voor open kaarten van vóór het leesvenster: alleen om na te kijken. */
+    let chatCheck: SpaceMessages[] | null = null
+    let myReactions: MyReactions = new Map()
     let mail: MailRead | null = null
+    const before = await repo.listReplies(uid)
     if (hasChat(conn)) {
       try {
-        chat = await readChats(api, new Date(now - CHAT_DAYS * DAY).toISOString(), deps.onError)
-        cards.push(...(await chatCards(api, chat, conn.googleId, deps.onError)))
+        const chatCutoff = new Date(now - CHAT_DAYS * DAY).toISOString()
+        chat = await readChats(api, chatCutoff, deps.onError)
+        chatCheck = await readForOpenCards(api, chat, before, chatCutoff, deps.onError)
+        myReactions = await readMyReactions(api, chat, conn.googleId, before, deps.onError, chatCheck)
+        cards.push(...(await chatCards(api, chat, conn.googleId, deps.onError, myReactions)))
       } catch (e) {
         deps.onError?.(e)
         problems.push(`Google Chat: ${message(e)}`)
@@ -224,11 +232,10 @@ export async function runReplyScan(deps: ScanDeps, uid: string): Promise<ReplySc
     }
     if (!chat && !mail) throw new HttpError(502, 'google_unavailable', problems.join(' ') || 'Er was niets te lezen.')
 
-    const before = await repo.listReplies(uid)
     const inputs = cards.map((c) => alignWithExisting(c, before)).filter((c): c is IncomingReply => c !== null)
-    const counts = inputs.length ? await service.saveReplies(uid, inputs) : { created: 0, updated: 0, reopened: 0, skipped: 0 }
+    const counts = inputs.length ? await service.saveReplies(uid, inputs) : { created: 0, updated: 0, reopened: 0, closed: 0, skipped: 0 }
     const touched = new Set(inputs.map((c) => `${c.channel}|${c.externalId}`))
-    const closed = await closeAnswered(repo, uid, api, { before, touched, chat, mail, meId: conn.googleId, meEmail: conn.email, stamp }, deps.onError)
+    const closed = await closeAnswered(repo, uid, api, { before, touched, chat: chatCheck, myReactions, mail, meId: conn.googleId, meEmail: conn.email, stamp }, deps.onError)
     await dismissOldChatSuggestions(repo, uid)
 
     const created = counts.created + counts.reopened

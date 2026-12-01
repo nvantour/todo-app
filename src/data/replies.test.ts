@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Reply, ReplyMessage } from '../model/types'
-import { addMine, buildReaction, canReact, enqueue, mergeMessages, normalizeReply, shownReactions, stepReaction } from './replies'
+import { addMine, answeredByMe, buildReaction, canReact, enqueue, mergeMessages, mergeReply, normalizeReply, shownReactions, stepReaction, type IncomingReply } from './replies'
 
 const msg = (over: Partial<ReplyMessage> = {}): ReplyMessage => ({ author: 'Mark', text: 'Staat ID66 al live?', at: '2026-11-23T09:01:00Z', ...over })
 const card = (over: Partial<Reply> = {}): Reply => ({ ...normalizeReply('r1', { channel: 'gchat', target: { space: 'spaces/A' }, messages: [msg({ id: 'spaces/A/messages/m1' })] }), ...over })
@@ -53,5 +53,46 @@ describe('emoji op berichten', () => {
     for (let i = 0; i < 40; i++) q = enqueue(q, { ...buildReaction(card(), msg(), '👍', `s${i}`, 't'), status: 'sent' })
     expect(q).toHaveLength(30)
     expect(q[0].id).toBe('open')
+  })
+})
+
+describe('al gereageerd? (bericht of emoji)', () => {
+  const mine = (over: Partial<ReplyMessage> = {}) => msg({ author: 'Nino', mine: true, at: '2026-11-23T10:00:00Z', text: 'Ja, staat live', ...over })
+
+  it('bericht van jou na het laatste van de ander, of jouw emoji op dat laatste bericht = gereageerd', () => {
+    expect(answeredByMe([msg()])).toBe(false)
+    expect(answeredByMe([msg(), mine()])).toBe(true)
+    expect(answeredByMe([mine(), msg()])).toBe(false)
+    expect(answeredByMe([msg({ reactions: [{ emoji: '👍', count: 1, mine: true }] })])).toBe(true)
+    expect(answeredByMe([msg({ reactions: [{ emoji: '👍', count: 2 }] })])).toBe(false)
+    // jouw emoji op een óuder bericht telt niet als er daarna nog iets kwam
+    expect(answeredByMe([msg({ reactions: [{ emoji: '👍', count: 1, mine: true }] }), msg({ text: 'En de planning?', at: '2026-11-23T11:00:00Z' })])).toBe(false)
+    expect(answeredByMe([])).toBe(false)
+  })
+
+  it('een emoji die je vanuit de app zette telt niet (daar vraagt de kaart zelf of je klaar bent)', () => {
+    const m = msg({ id: 'spaces/A/messages/m1', reactions: [{ emoji: '👍', count: 1, mine: true }] })
+    const req = buildReaction(card(), m, '👍', 'q1', '2026-11-26T10:00:00Z')
+    expect(answeredByMe([m], [{ ...req, status: 'sent' }])).toBe(false)
+    expect(answeredByMe([m], [{ ...req, status: 'failed' }])).toBe(true)
+  })
+
+  const input = (messages: ReplyMessage[], over: Partial<IncomingReply> = {}): IncomingReply => ({ channel: 'slack', externalId: 'slack:C1:1', title: '#kanaal', who: 'Mark', target: { channel: 'C1', ts: '1' }, messages, draft: 'Top!', ...over })
+  const STAMP = '2026-11-23T12:00:00Z'
+  const id = () => 'nieuw'
+
+  it('nieuwe ronde: al beantwoord = geen kaart; open kaart gaat weg, ook met aangepast concept; niets gaat weer open', () => {
+    expect(mergeReply(undefined, input([msg(), mine()]), STAMP, id).change).toBe('skipped')
+    const open = card({ channel: 'slack', externalId: 'slack:C1:1', messages: [msg()], draft: 'Mijn tekst', draftEdited: true })
+    const closed = mergeReply(open, input([msg(), mine()]), STAMP, id)
+    expect(closed.change).toBe('closed')
+    expect(closed.reply).toMatchObject({ status: 'dismissed', draft: 'Mijn tekst' })
+    const dismissed = card({ status: 'dismissed', updatedAt: '2026-11-23T08:00:00Z' })
+    expect(mergeReply(dismissed, input([msg(), mine()]), STAMP, id).change).toBe('skipped')
+    // emoji van jou in Slack zelf op het laatste bericht
+    expect(mergeReply(open, input([msg({ reactions: [{ emoji: '✅', count: 1, mine: true }] })]), STAMP, id).change).toBe('closed')
+    // daarna een nieuw bericht van de ander → gewoon weer een open kaart
+    const again = mergeReply(closed.reply, input([msg(), mine(), msg({ text: 'Nog één ding', at: '2026-11-23T13:00:00Z' })]), '2026-11-23T13:05:00Z', id)
+    expect(again).toMatchObject({ change: 'reopened', reply: { status: 'open' } })
   })
 })

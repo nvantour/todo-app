@@ -180,7 +180,7 @@ export function createMcpServer(service: TodoService, uid: string, schedule?: Sc
     {
       title: 'Save reply drafts',
       description:
-        "Put conversations that are waiting for the user's answer on the 'Antwoorden' tab, each with YOUR proposed reply. One item per conversation (mail thread, Google Chat thread, Slack thread or channel, Teams chat). The user edits the text and sends it himself with a checkmark in the app; you never send anything. A server scan also puts cards there on its own (Google Chat, mail, and Teams/Slack notification mails), without a draft: call list_replies first and, when a conversation already has a card, reuse that card's externalId so your draft lands on it instead of creating a second card. Otherwise pass a stable externalId per conversation ('gmail:<threadId>', the Chat thread name or, for a DM, the space name 'spaces/..', 'slack:<channel>:<thread_ts>' or 'slack:<channel>' for a DM, 'teams:<chat id>'): a known conversation is updated, a reply the user already edited is kept, approved replies are left alone, and a sent/dismissed one only reopens when there is a newer message from someone else. target per channel: mail {threadId}; gchat {space:'spaces/..', thread:'spaces/../threads/..'}; slack {url: web URL of the thread or channel (https://app.slack.com/client/<TEAM>/<CHANNEL>[/thread/<CHANNEL>-<TS>]), channel, ts}; teams {url: link that opens the exact chat or channel thread}. messages: the last messages oldest first (max ~10), with mine:true for the user's own. Per message also pass id when you can (Slack: the message ts; Teams: the message id) and reactions: the emoji under the message as [{emoji: the unicode character (convert Slack names like thumbsup to 👍; custom emoji as ':name:'), count, mine: true if the user is one of the reactors}] (an empty array = no reactions; leave reactions out if you could not see them). The user can then see the reactions and add an emoji himself from the app; you never add reactions. Write the draft in the language and tone of the conversation, in the user's voice; short.",
+        "Put conversations that are waiting for the user's answer on the 'Antwoorden' tab, each with YOUR proposed reply. One item per conversation (mail thread, Google Chat thread, Slack thread or channel, Teams chat). The user edits the text and sends it himself with a checkmark in the app; you never send anything. A server scan also puts cards there on its own (Google Chat, mail, and Teams/Slack notification mails), without a draft: call list_replies first and, when a conversation already has a card, reuse that card's externalId so your draft lands on it instead of creating a second card. Otherwise pass a stable externalId per conversation ('gmail:<threadId>', the Chat thread name or, for a DM, the space name 'spaces/..', 'slack:<channel>:<thread_ts>' or 'slack:<channel>' for a DM, 'teams:<chat id>'): a known conversation is updated, a reply the user already edited is kept, approved replies are left alone, and a sent/dismissed one only reopens when there is a newer message from someone else. target per channel: mail {threadId}; gchat {space:'spaces/..', thread:'spaces/../threads/..'}; slack {url: web URL of the thread or channel (https://app.slack.com/client/<TEAM>/<CHANNEL>[/thread/<CHANNEL>-<TS>]), channel, ts}; teams {url: link that opens the exact chat or channel thread}. messages: the last messages oldest first (max ~10), with mine:true for the user's own. Per message also pass id when you can (Slack: the message ts; Teams: the message id) and reactions: the emoji under the message as [{emoji: the unicode character (convert Slack names like thumbsup to 👍; custom emoji as ':name:'), count, mine: true if the user is one of the reactors}] (an empty array = no reactions; leave reactions out if you could not see them). If the user already answered (his own message after the other person's last one, or his emoji on that last message), no card is created and an open card is closed. The user can then see the reactions and add an emoji himself from the app; you never add reactions. Write the draft in the language and tone of the conversation, in the user's voice; short.",
       inputSchema: { replies: z.array(incomingReplySchema).min(1).max(100) },
     },
     ({ replies }) =>
@@ -223,6 +223,23 @@ export function createMcpServer(service: TodoService, uid: string, schedule?: Sc
               : {}),
           })),
         })
+      }),
+  )
+
+  server.registerTool(
+    'close_replies',
+    {
+      title: 'Close answered replies',
+      description:
+        "Remove cards from the 'Antwoorden' tab because the user ALREADY answered in the conversation itself: he wrote a message after the other person's last message, or put an emoji on that last message. Use it for Slack, Teams and Airtable cards (the server cannot see those conversations; it checks mail and Google Chat itself). Before closing, read the conversation and be sure: the user's own message or emoji must come after (or be on) the latest message from someone else. Only open or failed cards are closed (status dismissed); a newer message from someone else reopens the card on a later round. Never use it to hide a conversation the user has not answered.",
+      inputSchema: {
+        ids: z.array(z.string().min(1).max(100)).min(1).max(50).describe('Card ids from list_replies'),
+      },
+    },
+    ({ ids }) =>
+      guard(async () => {
+        const result = await service.closeReplies(uid, ids)
+        return text(result)
       }),
   )
 

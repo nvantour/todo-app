@@ -17,6 +17,8 @@ export interface FakeData {
   members?: Record<string, ChatUser[]>
   scopes?: string[]
   failMessages?: boolean
+  /** Emoji van jou per bericht (`spaces/X/messages/Y` → unicode). */
+  myReactions?: Record<string, string[]>
   /** Mail-threads in de inbox (id → thread, met tekst). */
   mail?: GmailThread[]
   failMail?: boolean
@@ -28,6 +30,7 @@ export function fakeGoogle(data: FakeData = {}) {
   const deleted: string[] = []
   const posted: { space: string; text: string; thread?: string }[] = []
   const reacted: { message: string; emoji: string }[] = []
+  const lookedUp: string[] = []
   const api: GoogleApi = {
     listEvents: async () => data.events ?? [],
     insertEvent: async (e) => {
@@ -46,6 +49,10 @@ export function fakeGoogle(data: FakeData = {}) {
       return { name: `${space}/messages/m${posted.length}` }
     },
     createReaction: async (message, emoji) => void reacted.push({ message, emoji }),
+    listUserReactions: async (message, userId) => {
+      lookedUp.push(message)
+      return userId === ME ? (data.myReactions?.[message] ?? []).map((unicode) => ({ unicode })) : []
+    },
     listMailThreads: async () => (data.mail ?? []).map((t) => t.id),
     getMailThread: async (id) => {
       if (data.failMail) throw new Error('stuk')
@@ -63,7 +70,7 @@ export function fakeGoogle(data: FakeData = {}) {
     connectedAt: '2026-11-01T00:00:00.000Z',
   }
   const google = { connection: async () => conn, api: async () => api } as unknown as GoogleService
-  return { google, api, conn, inserted, deleted, posted, reacted }
+  return { google, api, conn, inserted, deleted, posted, reacted, lookedUp }
 }
 
 export function scanSetup(data: FakeData = {}, opts: Parameters<typeof setup>[0] = {}) {

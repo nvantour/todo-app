@@ -73,8 +73,33 @@ export const waitingReplies = (data: AppData) => data.replies.filter((r) => r.st
  *   en er een nieuw voorstel is (de scan levert er geen, dan blijft het voorstel van Claude staan).
  * - Verstuurd of genegeerd, maar er is sindsdien een nieuw bericht van een ander → weer open met het nieuwe voorstel.
  * - Goedgekeurd of bezig met versturen → niet aanraken.
+ * - Nino heeft in het gesprek zelf al gereageerd (bericht of emoji, zie answeredByMe) → geen nieuwe kaart,
+ *   een open kaart gaat weg (`dismissed`, ook als hij het concept had aangepast) en niets gaat weer open.
  */
-export function mergeReply(existing: Reply | undefined, input: IncomingReply, stamp: string, newId: () => string): { reply: Reply; change: 'created' | 'updated' | 'reopened' | 'skipped' } {
+/**
+ * Heeft Nino in dit gesprek al gereageerd? Ja als er na het laatste bericht van een ander een bericht van hem
+ * staat, of als hij een emoji op dat laatste bericht zette. Berichten staan oudste eerst.
+ * Alleen berichten van Nino zelf (en geen van een ander): ook klaar. Geen berichten: onbekend, dus nee.
+ * Een emoji die hij vanuit de app zette (`fromApp`, de wachtrij van de kaart) telt niet: daar vraagt de kaart
+ * zelf "Klaar met dit gesprek?", en "Ik antwoord ook" moet dan open blijven.
+ */
+export function answeredByMe(messages: ReplyMessage[], fromApp: ReactionRequest[] = []): boolean {
+  let lastOther = -1
+  for (let i = messages.length - 1; i >= 0; i--) {
+    if (!messages[i].mine) {
+      lastOther = i
+      break
+    }
+  }
+  if (lastOther === -1) return messages.length > 0
+  if (messages.slice(lastOther + 1).some((m) => m.mine)) return true
+  const last = messages[lastOther]
+  return !!last.reactions?.some((r) => r.mine && !fromApp.some((q) => q.status !== 'failed' && q.emoji === r.emoji && requestMatches(q, last)))
+}
+
+export type ReplyChange = 'created' | 'updated' | 'reopened' | 'closed' | 'skipped'
+
+export function mergeReply(existing: Reply | undefined, input: IncomingReply, stamp: string, newId: () => string): { reply: Reply; change: ReplyChange } {
   const base = {
     channel: input.channel,
     externalId: input.externalId,
@@ -85,13 +110,19 @@ export function mergeReply(existing: Reply | undefined, input: IncomingReply, st
     messages: mergeMessages(existing?.messages ?? [], input.messages),
     reason: input.reason ?? '',
   }
+  const answered = answeredByMe(base.messages, existing?.reactionQueue)
   if (!existing) {
+    if (answered) return { change: 'skipped', reply: { ...base, id: '', projectId: input.projectId ?? null, draft: input.draft, draftEdited: false, status: 'dismissed', error: null, approvedAt: null, sentAt: null, createdAt: stamp, updatedAt: stamp } }
     return {
       change: 'created',
       reply: { ...base, id: newId(), projectId: input.projectId ?? null, draft: input.draft, draftEdited: false, status: 'open', error: null, approvedAt: null, sentAt: null, createdAt: stamp, updatedAt: stamp },
     }
   }
   if (existing.status === 'approved' || existing.status === 'sending') return { reply: existing, change: 'skipped' }
+  if (answered) {
+    if (existing.status === 'open' || existing.status === 'failed') return { change: 'closed', reply: { ...existing, ...base, projectId: input.projectId ?? existing.projectId, status: 'dismissed', error: null, updatedAt: stamp } }
+    return { reply: existing, change: 'skipped' }
+  }
   if (existing.status === 'sent' || existing.status === 'dismissed') {
     // Verstuurd: vanaf het versturen. Genegeerd: vanaf het negeren (niet een eerdere verzending, anders
     // telt een bericht van vóór het negeren elke ronde opnieuw als nieuw).
