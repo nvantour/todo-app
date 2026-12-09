@@ -177,6 +177,9 @@ const AUTO_CATEGORIES = ['CATEGORY_UPDATES', 'CATEGORY_PROMOTIONS', 'CATEGORY_SO
 const AUTO_SUBJECT =
   /^(?:automatic reply|automatisch antwoord|réponse automatique|abwesenheit|out of office|afwezig|auto-?reply|delivery status notification|undeliverable|niet bezorgd|invitation:|updated invitation|uitnodiging:|bijgewerkte uitnodiging|accepted:|geaccepteerd:|declined:|afgewezen:|tentatively accepted:|voorlopig geaccepteerd:|cancell?ed|geannuleerd|check[- ]?in to\b)/i
 
+/** Testuitslagen van Maxeda ("Test results: MX430 | …"), ook doorgestuurd of als reply-all: nooit een antwoord nodig. */
+const MAXEDA_RESULTS = /^(?:(?:re|fw|fwd|aw|antw|tr|wg)\s*:\s*)*test results:\s*mx\d+/i
+
 /** "X shared … with you" / "X heeft … met je gedeeld": een melding, geen vraag. */
 const SHARE_SUBJECT = /\bshared\b.*\bwith you\b|\bmet je gedeeld\b/i
 
@@ -196,7 +199,7 @@ export function classify(m: GmailMessage, me: string): MailKind {
   if (/^(?:bulk|list|junk|auto_reply)$/i.test(mailHeader(m, 'Precedence').trim())) return 'auto'
   if (mailHeader(m, 'X-Autoreply') || mailHeader(m, 'X-Autorespond')) return 'auto'
   const subject = mailHeader(m, 'Subject').trim()
-  if (AUTO_SUBJECT.test(subject) || SHARE_SUBJECT.test(subject)) return 'auto'
+  if (AUTO_SUBJECT.test(subject) || SHARE_SUBJECT.test(subject) || MAXEDA_RESULTS.test(subject)) return 'auto'
   return 'person'
 }
 

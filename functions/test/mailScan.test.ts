@@ -81,6 +81,10 @@ describe('wat voor mail is dit?', () => {
     // check-in-melding van een vergaderruimte (Transavia)
     expect(classify(mailMsg('mr-sc-404@transavia.com', { subject: 'Check in to 4.4 - Kos for Penidis, Thalia' }), ME)).toBe('auto')
     expect(classify(mailMsg('Ruimte <room@klant.nl>', { subject: 'Check in to 6.1 - Verona for Penidis, Thalia' }), ME)).toBe('auto')
+    // testuitslagen van Maxeda, ook doorgestuurd of als reply-all
+    expect(classify(mailMsg('Dennis Otter <dennis@onlinedialogue.com>', { subject: 'Test results: MX430 | nudge most popular payment methode | Praxis, Brico' }), ME)).toBe('auto')
+    expect(classify(mailMsg('Sonja Kester <sonja@diymaxeda.com>', { subject: 'RE: Test results: MX442 | Sticky checkout buy cta | Praxis, Brico' }), ME)).toBe('auto')
+    expect(classify(mailMsg('Anna <anna@wehkamp.nl>', { subject: 'Test results OD152 bespreken?' }), ME)).toBe('person')
     expect(classify(teamsMail('Sacha Serra', 'Hi'), ME)).toBe('teams')
     expect(classify(slackMail(SLACK_DM, 'Jill Manders sent you a message'), ME)).toBe('slack')
   })
