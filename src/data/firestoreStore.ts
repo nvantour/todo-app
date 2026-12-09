@@ -43,6 +43,8 @@ export function createFirestoreStore(uid: string): FirestoreStore {
   const ref = (name: keyof AppData, id: string) => doc(firestore, 'users', uid, name, id)
 
   let data: AppData = { todos: [], projects: [], labels: [], suggestions: [], calendarRules: [], discussions: [], statuses: [], replies: [] }
+  /** Voorstellen waar je net op klikte (vinkje of kruisje); tegen dubbelklikken. */
+  const deciding = new Set<string>()
   const listeners = new Set<() => void>()
   const loaded = new Set<string>()
   let seeded = false
@@ -145,7 +147,9 @@ export function createFirestoreStore(uid: string): FirestoreStore {
 
     acceptSuggestion(id) {
       const s = data.suggestions.find((x) => x.id === id)
-      if (!s) return
+      // al beslist, of net geklikt en Firestore heeft het nog niet teruggemeld (dubbelklik): niet nog een taak
+      if (!s || s.status !== 'open' || deciding.has(id)) return
+      deciding.add(id)
       const newRef = doc(col('todos'))
       const todo = { ...todoFromSuggestion(s, nextOrder()), id: newRef.id }
       const batch = writeBatch(firestore)
@@ -154,6 +158,8 @@ export function createFirestoreStore(uid: string): FirestoreStore {
       batch.commit().catch(fail('voorstel'))
     },
     dismissSuggestion(id) {
+      if (deciding.has(id)) return
+      deciding.add(id)
       updateDoc(ref('suggestions', id), { status: 'dismissed' }).catch(fail('voorstel'))
     },
 

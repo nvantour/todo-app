@@ -112,7 +112,8 @@ export function createLocalStore(): Store {
 
     acceptSuggestion(id) {
       const s = data.suggestions.find((x) => x.id === id)
-      if (!s) return
+      // al beslist (bv. dubbelklik op het vinkje): niet nog een taak maken
+      if (!s || s.status !== 'open') return
       commit({
         ...data,
         todos: [...data.todos, todoFromSuggestion(s, nextOrder())],

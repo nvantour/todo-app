@@ -1,6 +1,7 @@
 import { Link } from 'react-router-dom'
 import { MessagesSquare, Sparkles } from 'lucide-react'
 import { useAppData } from '../data/store'
+import { openSuggestionsPopup } from '../ui/overlays'
 import { useSession } from '../data/session'
 import { DaySections } from '../components/DaySections'
 import { formatLongDate, todayISO } from '../lib/dates'
@@ -31,12 +32,12 @@ export function TodayView() {
       </header>
 
       {suggestions.length > 0 && (
-        <Link to="/voorstellen" className="suggest-banner">
+        <button type="button" className="suggest-banner" onClick={openSuggestionsPopup}>
           <Sparkles size={16} />
           <strong>{suggestions.length === 1 ? '1 voorstel' : `${suggestions.length} voorstellen`}</strong>
           <span>{suggestions[0].title}</span>
           <em>Bekijk</em>
-        </Link>
+        </button>
       )}
 
       <DaySections groups={['today', 'week']} />

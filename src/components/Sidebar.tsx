@@ -5,7 +5,7 @@ import { useAppData } from '../data/store'
 import { useSession } from '../data/session'
 import { openSearch } from '../ui/overlays'
 import { VoiceButton } from '../voice/VoiceButton'
-import { openSuggestions, openTodos } from '../lib/selectors'
+import { openTodos } from '../lib/selectors'
 import { moveTo, setNavOrder, useNavOrder, type NavId } from '../lib/navOrder'
 import { NAV_ITEMS } from './navItems'
 import { waitingReplies } from '../data/replies'
@@ -20,7 +20,6 @@ export function Sidebar() {
   const order = useNavOrder()
   const [dragging, setDragging] = useState<NavId | null>(null)
   const [over, setOver] = useState<NavId | null>(null)
-  const suggestions = openSuggestions(data).length
   const todos = openTodos(data).length
   const replies = waitingReplies(data)
   const mailUnread = useMailUnread()
@@ -28,7 +27,6 @@ export function Sidebar() {
 
   function badge(id: NavId) {
     if (id === 'taken') return <span className="nav-item__count">{todos || ''}</span>
-    if (id === 'voorstellen' && suggestions > 0) return <span className="nav-item__count has-new">{suggestions}</span>
     if (id === 'antwoorden' && replies > 0) return <span className="nav-item__count has-new">{replies}</span>
     return null
   }

@@ -25,12 +25,12 @@ Deploy is handmatig met de Firebase-CLI (project `work-apps-48770`). Er is geen 
 
 ## Wat de app doet
 
-- De app groeit uit tot Nino's **werk-OS** (plan: `Ideeën/Werk-OS (todo-app als centrale plek).md` in de werkmap). Tabs: Vandaag · Taken · Om te bespreken · Meetings · Mail · Voorstellen · Per klant. Meetings en Mail zijn nog een lege staat (`src/views/ComingSoonView.tsx`).
-- **Vandaag** (`/vandaag`, startpagina): dagstart-blok (nog leeg, wordt gevuld door `/werkronde`), voorstellen-banner, max. 5 taken "om nu te doen", bespreekgroepen met open punten. Op de telefoon staan Meetings, Mail en Per klant onder "Meer".
+- De app groeit uit tot Nino's **werk-OS** (plan: `Ideeën/Werk-OS (todo-app als centrale plek).md` in de werkmap). Tabs: Vandaag · Taken · Om te bespreken · Meetings · Mail · Antwoorden · Per klant. Meetings en Mail zijn nog een lege staat (`src/views/ComingSoonView.tsx`).
+- **Vandaag** (`/vandaag`, startpagina): dagstart-blok (nog leeg, wordt gevuld door `/werkronde`), voorstellen-balk (opent de pop-up), max. 5 taken "om nu te doen", bespreekgroepen met open punten. Op de telefoon staan Meetings, Mail en Per klant onder "Meer".
 - Scherm **Taken** met twee groepen: *Om nu te doen* (`bucket: 'now'`) en *Om niet te vergeten* (`'later'`). Een taak met een datum schuift op die dag vanzelf naar "nu". Geen prioriteiten.
 - **Per klant**: raster met een blok per klant plus "Overig".
 - **Om te bespreken**: groepen met punten. Punten verplaats je aan het greepje rechts (binnen een groep of naar een andere groep), ook met de vinger: `src/components/talkDrag.ts` gebruikt pointer-events, want HTML-slepen werkt niet op een iPhone. Pijltje omhoog/omlaag op het greepje schuift één plek, Escape breekt af. De volgorde is gewoon de volgorde van `items` in de groep (`moveDiscussionItem` in `data/logic.ts`).
-- **Voorstellen**: mogelijke **taken** die tools of AI zelf vinden (agenda, meeting, mail, chat). Wordt pas een taak na akkoord. Iets waar alleen een antwoord op moet komen is geen voorstel: dat hoort op **Antwoorden**.
+- **Voorstellen** (sinds 2026-12-09 geen tab meer, maar een pop-up: `src/components/SuggestionsDialog.tsx`): mogelijke **taken** die tools of AI zelf vinden, vooral de agenda-scan (elke dag 07:00) en mails met werk uit `/chats-ophalen`. Per voorstel: vinkje = naar taken, kruisje = weg, "Later beslissen" sluit. De pop-up opent vanzelf zodra er een voorstel is dat je nog niet zag (`src/ui/autoSuggestions.ts`, gezien-lijst in localStorage `todo-app:suggestions-seen`), niet op de Mail-tab; daarna via de balk op Vandaag/Taken. `/voorstellen` opent de pop-up op Vandaag. `/meeting-notulen` maakt geen voorstellen meer. Iets waar alleen een antwoord op moet komen is geen voorstel: dat hoort op **Antwoorden**.
 - Checklist zoals Notes: klik in de tekst om te bewerken, lege regel onderaan om door te typen. Klant, datum, tijd en herhaling worden herkend uit de tekst (`src/lib/parse.ts`, `src/lib/detect.ts`).
 - Inspreken (`src/voice/`), zoeken (⌘K), instellingen (thema, agenda-regels, meldingen, koppelingen).
 
@@ -57,7 +57,7 @@ Het volledige contract voor koppelingen staat in `docs/koppelingen.md`; serverin
 ## Vaste afspraken
 
 - Wat Nino letterlijk vraagt → taak (`add_todo`). Wat een tool of AI zelf vindt → voorstel (`suggest_todo`), nooit direct een taak.
-- Voorstellen = taken, Antwoorden = berichten. Een chat, mail, Slack of Teams waar een antwoord op moet komen gaat naar de tab Antwoorden (`save_reply_drafts` of de scan), nooit als "Reageren op …" naar Voorstellen.
+- Voorstellen = taken, Antwoorden = berichten. Een chat, mail, Slack of Teams waar een antwoord op moet komen gaat naar de tab Antwoorden (`save_reply_drafts` of de scan), nooit als "Reageren op …" naar de voorstellen.
 - De service worker mag `/__/` (Firebase-login), `/api`, `/mcp`, `/oauth` en `/.well-known` niet onderscheppen.
 - Sleutels staan nooit in de repo: Firebase-webconfig in `.env.local` (niet geheim), serversleutels in de kluis van het project (`firebase functions:secrets:set`), de persoonlijke sleutel voor Claude als `TODO_APP_TOKEN` in `~/.zprofile`.
 - `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` met waarde `-` betekent: Google-koppeling nog niet ingesteld.

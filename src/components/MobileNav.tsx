@@ -2,7 +2,6 @@ import { useState } from 'react'
 import { NavLink, useLocation, useNavigate } from 'react-router-dom'
 import { MoreHorizontal, Search, Settings } from 'lucide-react'
 import { useAppData } from '../data/store'
-import { openSuggestions } from '../lib/selectors'
 import { MOBILE_TABS, useNavOrder } from '../lib/navOrder'
 import { openSearch } from '../ui/overlays'
 import { VoiceButton } from '../voice/VoiceButton'
@@ -15,9 +14,8 @@ const tab = ({ isActive }: { isActive: boolean }) => `tab${isActive ? ' is-activ
 /** Onderbalk op de telefoon: de eerste vier menu-items uit jouw volgorde, de rest onder "Meer". */
 export function MobileNav() {
   const data = useAppData()
-  const suggestions = openSuggestions(data).length
   const replies = waitingReplies(data)
-  const count = (id: string) => (id === 'voorstellen' ? suggestions : id === 'antwoorden' ? replies : 0)
+  const count = (id: string) => (id === 'antwoorden' ? replies : 0)
   const order = useNavOrder()
   const [more, setMore] = useState(false)
   const navigate = useNavigate()

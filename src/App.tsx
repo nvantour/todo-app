@@ -5,6 +5,8 @@ import { MobileNav } from './components/MobileNav'
 import { TaskDetail } from './components/TaskDetail'
 import { ClientManager } from './components/ClientManager'
 import { SearchDialog } from './components/SearchDialog'
+import { SuggestionsDialog } from './components/SuggestionsDialog'
+import { useAutoOpenSuggestions } from './ui/autoSuggestions'
 import { TodayView } from './views/TodayView'
 import { MeetingsView } from './views/ComingSoonView'
 import { MailView } from './views/MailView'
@@ -12,14 +14,13 @@ import { RepliesView } from './views/RepliesView'
 import { TasksView } from './views/TasksView'
 import { ClientsView } from './views/ClientsView'
 import { DiscussionsView } from './views/DiscussionsView'
-import { SuggestionsView } from './views/SuggestionsView'
 import { SettingsView } from './views/SettingsView'
 import { QuickAddPage } from './views/QuickAddPage'
 import { ConnectPage } from './views/ConnectPage'
 import { LoginScreen } from './views/LoginScreen'
 import { useConnection } from './data/connection'
 import { UpdateBanner } from './components/UpdateBanner'
-import { openSearch, useOverlays } from './ui/overlays'
+import { openSearch, openSuggestionsPopup, useOverlays } from './ui/overlays'
 
 export function App() {
   const { status } = useConnection()
@@ -50,7 +51,8 @@ function AppRoutes({ status }: { status: ReturnType<typeof useConnection>['statu
         <Route path="/meetings" element={<MeetingsView />} />
         <Route path="/mail" element={<MailView />} />
         <Route path="/antwoorden" element={<RepliesView />} />
-        <Route path="/voorstellen" element={<SuggestionsView />} />
+        {/* oude tab: voorstellen staan nu in een pop-up (oude links blijven werken) */}
+        <Route path="/voorstellen" element={<OpenSuggestions />} />
         <Route path="/instellingen" element={<SettingsView />} />
         <Route path="*" element={<Navigate to="/vandaag" replace />} />
       </Route>
@@ -63,6 +65,8 @@ function Shell() {
   // de mail gebruikt de volle breedte en hoogte, zonder de leeskolom
   const mail = useLocation().pathname.startsWith('/mail')
   const { clients } = useOverlays()
+  // nieuwe voorstellen (agenda-scan) openen vanzelf een pop-up, maar niet midden in de mail
+  useAutoOpenSuggestions(mail)
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -108,6 +112,13 @@ function Shell() {
       <TaskDetail />
       {clients && <ClientManager />}
       <SearchDialog />
+      <SuggestionsDialog />
     </div>
   )
+}
+
+/** /voorstellen (oude tab): opent de pop-up op Vandaag. */
+function OpenSuggestions() {
+  useEffect(() => openSuggestionsPopup(), [])
+  return <Navigate to="/vandaag" replace />
 }
