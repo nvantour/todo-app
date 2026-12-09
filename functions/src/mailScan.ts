@@ -141,14 +141,32 @@ const QUOTE_START = [
   /^>/m,
 ]
 
-/** Alleen wat de afzender zelf schreef: de aangehaalde eerdere mails eraf. */
-export function stripQuoted(text: string): string {
+const FORWARD_START = /^-{2,}\s*(?:Forwarded message|Doorgestuurd bericht|Message transf[ée]r[ée]|Weitergeleitete Nachricht)\s*-{2,}|^Begin (?:forwarded|doorgestuurd) (?:message|bericht):/im
+
+function quoteStart(text: string, skipForward = false): number {
   let end = text.length
   for (const re of QUOTE_START) {
+    if (skipForward && re.source.includes('Forwarded message')) continue
     const m = re.exec(text)
     if (m && m.index < end) end = m.index
   }
-  return text.slice(0, end).trim()
+  return end
+}
+
+/**
+ * Alleen wat de afzender zelf schreef: de aangehaalde eerdere mails eraf.
+ * Een doorgestuurde mail is de uitzondering: daar is de doorgestuurde mail juist de inhoud. Die blijft staan,
+ * met de kopregels (van, datum, onderwerp), alleen wát die mail zelf weer aanhaalde gaat eraf.
+ */
+export function stripQuoted(text: string): string {
+  const fwd = FORWARD_START.exec(text)
+  if (!fwd || fwd.index > quoteStart(text, true)) return text.slice(0, quoteStart(text)).trim()
+  const own = text.slice(0, fwd.index).trim()
+  const rest = text.slice(fwd.index)
+  const blank = rest.search(/\n\s*\n/)
+  const head = (blank < 0 ? rest : rest.slice(0, blank)).trim()
+  const body = blank < 0 ? '' : rest.slice(blank)
+  return [own, head, body.slice(0, quoteStart(body)).trim()].filter(Boolean).join('\n\n')
 }
 
 const clip = (s: string, max = MAX_TEXT) => (s.length <= max ? s : `${s.slice(0, max).trimEnd()}…`)

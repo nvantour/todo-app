@@ -15,7 +15,7 @@ import {
   type GmailDraft, type OutgoingFile, type Vacation, type Label, type ListQuery, type Outgoing, type Rule, type RuleRow, type RuleSpec, type Thread, type ThreadSummary,
 } from './mail';
 import * as R from './reminders';
-import { QUOTE, mailDoc } from './render';
+import { QUOTE, isForward, mailDoc } from './render';
 import { addressesIn, insertContact, matchContacts, tokenAt, type Contact } from './contacts';
 import { setMailUnread } from './unread';
 
@@ -645,12 +645,15 @@ async function loadInline(m: Thread['messages'][number]) {
   cidBusy.delete(m.id);
   S.cid.set(m.id, map);
   const f = root.querySelector<HTMLIFrameElement>(`iframe[data-m="${CSS.escape(m.id)}"]`);
-  if (f) f.srcdoc = mailDoc(withInline(m), true, S.quotes.has(m.id));
+  if (f) f.srcdoc = mailDoc(withInline(m), true, quoteShown(m));
 }
+
+/** Citaat zichtbaar? Bij een doorgestuurde mail standaard wel (de knop zet het dan juist uit). */
+const quoteShown = (m: Thread['messages'][number]) => S.quotes.has(m.id) !== isForward(m.html);
 
 function bodyHTML(m: Thread['messages'][number]) {
   if (!m.html) return `<div class="body">${esc(m.body || m.snippet)}</div>`;
-  const quote = S.quotes.has(m.id);
+  const quote = quoteShown(m);
   if (/cid:/i.test(m.html)) void loadInline(m);
   const opts = [
     QUOTE.test(m.html) ? `<button class="link" data-a="quote" data-v="${esc(m.id)}">${quote ? 'Citaat verbergen' : 'Citaat tonen'}</button>` : '',

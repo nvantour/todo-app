@@ -146,6 +146,13 @@ describe('tekst uit een mail', () => {
     expect(stripQuoted('Geen citaat hier.')).toBe('Geen citaat hier.')
   })
 
+  it('houdt bij een doorgestuurde mail de doorgestuurde inhoud', () => {
+    const fwd = 'Lotte\nManaging Director\n\n---------- Forwarded message ---------\nVan: Claude Team <no-reply@email.claude.com>\nDate: do 3 dec 2026 om 17:47\nSubject: Review 2 changes\n\nGoogle permissions, Claude in Academy.\n\nOn Wed, Dec 2 X <x@y.z> wrote:\n> oud'
+    expect(stripQuoted(fwd)).toBe('Lotte\nManaging Director\n\n---------- Forwarded message ---------\nVan: Claude Team <no-reply@email.claude.com>\nDate: do 3 dec 2026 om 17:47\nSubject: Review 2 changes\n\nGoogle permissions, Claude in Academy.')
+    // een antwoord dat zelf een oude forward aanhaalt blijft gewoon kort
+    expect(stripQuoted('Dank!\n\nOp ma 16 nov 2026 om 10:00 schreef Nino <nino@od.com>:\n---------- Forwarded message ---------\nVan: X')).toBe('Dank!')
+  })
+
   it('leest namen met accenten goed, ook als de kopregel een ander tekenset noemt', () => {
     const m = mailMsg(ANNA, { text: 'Groet, Maïté' })
     m.payload!.parts![0].headers = [{ name: 'Content-Type', value: 'text/plain; charset="iso-8859-1"' }]

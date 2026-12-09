@@ -4,6 +4,10 @@
 /** Herkent of er een aangehaalde eerdere mail in zit. */
 export const QUOTE = /gmail_quote|<blockquote|divRplyFwdMsg|yahoo_quoted/i;
 
+/** Een doorgestuurde mail: de "aangehaalde" mail is hier juist de inhoud, dus die tonen we standaard. */
+const FORWARD = /-{3,}\s*(?:Forwarded message|Doorgestuurd bericht|Message transf[ée]r[ée]|Weitergeleitete Nachricht|Mensaje reenviado)\s*-{3,}|Begin forwarded message:|Begin doorgestuurd bericht:/i;
+export const isForward = (html: string | undefined) => !!html && FORWARD.test(html);
+
 /**
  * Het document voor in het kader. `images` = afbeeldingen van buiten de mail toestaan;
  * `quote` = de aangehaalde eerdere mail ook tonen.

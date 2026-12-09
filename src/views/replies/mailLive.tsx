@@ -4,7 +4,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Paperclip } from 'lucide-react'
 import type { Message } from '../../mail/mail'
-import { QUOTE, mailDoc } from '../../mail/render'
+import { QUOTE, isForward, mailDoc } from '../../mail/render'
 import { loadInline, withInline, type LiveThread, type MailSession, type Signature } from './mailData'
 
 /** Afgeschermd kader (geen scripts) dat zo hoog wordt als de inhoud, ook als afbeeldingen later laden. */
@@ -47,7 +47,8 @@ const markQuotes = (html: string) => html.replace(/<blockquote(?![^>]*\btype=)/g
 const time = (ms: number) => new Date(ms).toLocaleString('nl-NL', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
 
 function LiveMessage({ m, session }: { m: Message; session: MailSession }) {
-  const [quote, setQuote] = useState(false)
+  // Doorgestuurde mail: de doorgestuurde inhoud meteen tonen, anders zie je alleen de handtekening.
+  const [quote, setQuote] = useState(() => isForward(m.html))
   const [inline, setInline] = useState<Record<string, string> | null>(null)
   const needsInline = !!m.html && !!m.inline?.length && /cid:/i.test(m.html)
   useEffect(() => {
