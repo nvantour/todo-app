@@ -167,7 +167,7 @@ export type MailKind = 'mine' | 'teams' | 'slack' | 'auto' | 'person'
 
 /** Afzenders die geen mens zijn (het deel voor de @). */
 const AUTO_LOCAL =
-  /^(?:.*no[-_.]?reply.*|.*do[-_.]?not[-_.]?reply.*|notifications?|notify|mailer-daemon|postmaster|bounces?|invoices?|receipts?|billing|newsletter|news|digest|updates?|alerts?|app|system|admin|security|welcome|mailer|marketing|calendar-notification)$/
+  /^(?:.*no[-_.]?reply.*|.*do[-_.]?not[-_.]?reply.*|notifications?|notify|mailer-daemon|postmaster|bounces?|invoices?|receipts?|billing|newsletter|news|digest|updates?|alerts?|app|system|admin|security|welcome|mailer|marketing|calendar-notification|mr-sc-\d+)$/
 
 /** Verzenddomeinen voor meldingen, zoals notification.transavia.com. */
 const AUTO_DOMAIN = /(?:^|\.)(?:notifications?|no-?reply|bounces?|mailer)\./
@@ -175,7 +175,7 @@ const AUTO_DOMAIN = /(?:^|\.)(?:notifications?|no-?reply|bounces?|mailer)\./
 const AUTO_CATEGORIES = ['CATEGORY_UPDATES', 'CATEGORY_PROMOTIONS', 'CATEGORY_SOCIAL', 'CATEGORY_FORUMS']
 
 const AUTO_SUBJECT =
-  /^(?:automatic reply|automatisch antwoord|réponse automatique|abwesenheit|out of office|afwezig|auto-?reply|delivery status notification|undeliverable|niet bezorgd|invitation:|updated invitation|uitnodiging:|bijgewerkte uitnodiging|accepted:|geaccepteerd:|declined:|afgewezen:|tentatively accepted:|voorlopig geaccepteerd:|cancell?ed|geannuleerd)/i
+  /^(?:automatic reply|automatisch antwoord|réponse automatique|abwesenheit|out of office|afwezig|auto-?reply|delivery status notification|undeliverable|niet bezorgd|invitation:|updated invitation|uitnodiging:|bijgewerkte uitnodiging|accepted:|geaccepteerd:|declined:|afgewezen:|tentatively accepted:|voorlopig geaccepteerd:|cancell?ed|geannuleerd|check[- ]?in to\b)/i
 
 /** "X shared … with you" / "X heeft … met je gedeeld": een melding, geen vraag. */
 const SHARE_SUBJECT = /\bshared\b.*\bwith you\b|\bmet je gedeeld\b/i
