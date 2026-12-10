@@ -204,11 +204,12 @@ export const calendarScan = onSchedule(
 )
 
 /**
- * Elk uur op werkdagen (08:00 t/m 18:00): wie wacht op een antwoord? Google Chat, mail en de meldingsmails
- * van Teams en Slack → kaarten op de tab Antwoorden. De functie heet nog chatScan (hernoemen = opnieuw aanmaken).
+ * Elk kwartier op werkdagen (08:00 t/m 18:45): wie wacht op een antwoord? Google Chat, mail en de meldingsmails
+ * van Teams en Slack → kaarten op de tab Antwoorden. Elk kwartier (niet elk uur) zodat een kaart snel verdwijnt
+ * zodra Nino zelf heeft gereageerd. De functie heet nog chatScan (hernoemen = opnieuw aanmaken).
  */
 export const chatScan = onSchedule(
-  { schedule: '0 8-18 * * 1-5', timeZone: 'Europe/Amsterdam', region: REGION, secrets: SCAN_SECRETS, memory: '512MiB', timeoutSeconds: 300, retryCount: 0 },
+  { schedule: '*/15 8-18 * * 1-5', timeZone: 'Europe/Amsterdam', region: REGION, secrets: SCAN_SECRETS, memory: '512MiB', timeoutSeconds: 300, retryCount: 0 },
   async () => void (await chatScanAll(jobDeps())),
 )
 

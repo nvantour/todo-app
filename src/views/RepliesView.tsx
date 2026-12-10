@@ -15,7 +15,7 @@ const time = (iso: string | null) =>
   iso ? new Date(iso).toLocaleString('nl-NL', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : ''
 
 /**
- * Wie wacht er op een antwoord? De scan op de server zet elk uur kaarten klaar (Google Chat, mail, en via
+ * Wie wacht er op een antwoord? De scan op de server zet elk kwartier kaarten klaar (Google Chat, mail, en via
  * meldingsmails ook Teams en Slack), zonder concept. Claude vult met /chats-ophalen de concepten aan en leest
  * Teams en Slack volledig. Nino past het antwoord aan en verstuurt met het vinkje; niets gaat vanzelf weg.
  */
@@ -48,7 +48,7 @@ export function RepliesView() {
       {shown.length === 0 && (
         <div className="empty">
           <strong>{filter === 'all' ? 'Niemand wacht op je' : `Niemand wacht op je in ${CHANNEL_NAME[filter]}`}</strong>
-          Google Chat en mail worden elk uur nagekeken. Typ <code>/chats-ophalen</code> in Claude voor alle kanalen, met een conceptantwoord erbij.
+          Google Chat en mail worden elk kwartier nagekeken. Typ <code>/chats-ophalen</code> in Claude voor alle kanalen, met een conceptantwoord erbij.
         </div>
       )}
 

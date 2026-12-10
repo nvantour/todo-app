@@ -138,7 +138,7 @@ export function GoogleConnection() {
       <h2 id="google">Google: agenda, chat en mail</h2>
       <p className="hint-text">
         Na koppelen bekijkt de app elke ochtend je agenda van de komende twee weken; wat daar gevonden wordt, komt als
-        voorstel in een pop-up; jij kiest per voorstel of het een taak wordt. Elk uur op werkdagen kijkt de app wie op een antwoord van
+        voorstel in een pop-up; jij kiest per voorstel of het een taak wordt. Elk kwartier op werkdagen kijkt de app wie op een antwoord van
         je wacht in Google Chat en je mail (via de meldingsmails ook Teams en Slack); die gesprekken komen op <Link to="/antwoorden">Antwoorden</Link>.
         Er wordt nooit zelf iets verstuurd. Met dezelfde koppeling werkt ook de <Link to="/mail">Mail</Link>-tab.
       </p>
