@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Reply, ReplyMessage } from '../model/types'
-import { addMine, answeredByMe, buildReaction, canReact, enqueue, groupOf, mergeMessages, mergeReply, normalizeReply, recentlyClosed, shownReactions, stepReaction, type IncomingReply } from './replies'
+import { addMine, answeredByMe, buildReaction, canReact, enqueue, groupOf, mergeMessages, mergeReply, normalizeReply, recentlyClosed, shownReactions, snoozedReplies, stepReaction, visibleReplies, waitingReplies, type IncomingReply } from './replies'
 
 const msg = (over: Partial<ReplyMessage> = {}): ReplyMessage => ({ author: 'Mark', text: 'Staat ID66 al live?', at: '2026-11-23T09:01:00Z', ...over })
 const card = (over: Partial<Reply> = {}): Reply => ({ ...normalizeReply('r1', { channel: 'gchat', target: { space: 'spaces/A' }, messages: [msg({ id: 'spaces/A/messages/m1' })] }), ...over })
@@ -128,5 +128,41 @@ describe('groepen en sluitreden (mailronde)', () => {
     const now = Date.parse('2026-12-20T12:00:00Z')
     const data = { replies: [card({ id: 'a', status: 'dismissed', closedAt: '2026-12-20T08:00:00Z' }), card({ id: 'b', status: 'dismissed', closedAt: '2026-12-20T11:00:00Z' }), card({ id: 'c', status: 'dismissed', closedAt: '2026-12-18T11:00:00Z' }), card({ id: 'd', status: 'dismissed' }), card({ id: 'e', status: 'open', closedAt: '2026-12-20T11:30:00Z' })] } as never
     expect(recentlyClosed(data, now).map((r) => r.id)).toEqual(['b', 'a'])
+  })
+})
+
+describe('zaken, opvolgen en herinner me (fase 2)', () => {
+  const input = (over: Partial<IncomingReply> = {}): IncomingReply => ({ channel: 'gchat', externalId: 'spaces/A', title: 'Mark', who: 'Mark', target: { space: 'spaces/A' }, messages: [msg()], draft: 'Ja', ...over })
+  const zaak = { speelt: 'x', opties: [{ titel: 'a' }, { titel: 'b' }] }
+
+  it('zaak gaat voor op de groep; opvolgen en een afgegane herinnering staan onder Opvolgen', () => {
+    expect(groupOf({ group: 'vandaag', zaak })).toBe('zaken')
+    expect(groupOf({ group: 'checken', followUp: true })).toBe('opvolgen')
+    expect(groupOf({ group: 'lijst', snoozeUntil: '2026-12-01T08:00:00Z' })).toBe('opvolgen')
+    expect(groupOf({ group: 'lijst', snoozeUntil: '' })).toBe('lijst')
+  })
+
+  it('weggezet tot later: niet in de lijst en niet in de teller, wel bij de herinneringen', () => {
+    const now = Date.parse('2026-12-20T12:00:00Z')
+    const data = { replies: [card({ id: 'a', snoozeUntil: '2026-12-22T08:00:00Z' }), card({ id: 'b', snoozeUntil: '2026-12-19T08:00:00Z' }), card({ id: 'c' })] } as never
+    expect(visibleReplies(data, now).map((r) => r.id).sort()).toEqual(['b', 'c'])
+    expect(waitingReplies(data, now)).toBe(2)
+    expect(snoozedReplies(data, now).map((r) => r.id)).toEqual(['a'])
+  })
+
+  it('een nieuw bericht van een ander haalt een herinnering meteen terug', () => {
+    const first = mergeReply(undefined, input(), '2026-12-20T09:00:00Z', () => 'r1').reply
+    const snoozed = { ...first, snoozeUntil: '2027-01-04T08:00:00Z' }
+    const same = mergeReply(snoozed, input(), '2026-12-20T10:00:00Z', () => 'x').reply
+    expect(same.snoozeUntil).toBe('2027-01-04T08:00:00Z')
+    const fresh = mergeReply(snoozed, input({ messages: [msg(), msg({ text: 'En?', at: '2026-12-20T10:30:00Z' })] }), '2026-12-20T10:35:00Z', () => 'x').reply
+    expect(fresh.snoozeUntil).toBeUndefined()
+  })
+
+  it('zaak en tests van Claude blijven staan als de scan zonder komt', () => {
+    const first = mergeReply(undefined, input({ zaak, tests: [{ id: 'ID66', status: 'Live' }] }), '2026-12-20T09:00:00Z', () => 'r1').reply
+    const later = mergeReply(first, input({ draft: '' }), '2026-12-20T10:00:00Z', () => 'x').reply
+    expect(later.zaak).toEqual(zaak)
+    expect(later.tests?.[0].id).toBe('ID66')
   })
 })

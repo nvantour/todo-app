@@ -51,6 +51,7 @@ function AppRoutes({ status }: { status: ReturnType<typeof useConnection>['statu
         <Route path="/meetings" element={<MeetingsView />} />
         <Route path="/mail" element={<MailView />} />
         <Route path="/antwoorden" element={<RepliesView />} />
+        <Route path="/antwoorden/:id" element={<RepliesView />} />
         {/* oude tab: voorstellen staan nu in een pop-up (oude links blijven werken) */}
         <Route path="/voorstellen" element={<OpenSuggestions />} />
         <Route path="/instellingen" element={<SettingsView />} />

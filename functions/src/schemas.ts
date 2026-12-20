@@ -116,6 +116,36 @@ export const incomingReplySchema = z.object({
   reason: z.string().max(1000).optional(),
   group: z.enum(['vandaag', 'checken', 'opvolgen', 'lijst', 'archiveren']).optional(),
   task: z.string().trim().min(1).max(300).optional(),
+  zaak: z
+    .object({
+      speelt: z.string().trim().min(1).max(1000),
+      opties: z
+        .array(
+          z.object({
+            titel: z.string().trim().min(1).max(200),
+            voor: z.string().max(500).optional(),
+            tegen: z.string().max(500).optional(),
+            tekst: z.string().max(10_000).optional(),
+          }),
+        )
+        .min(2)
+        .max(4),
+      advies: z.string().max(600).optional(),
+      letOp: z.string().max(600).optional(),
+      dossier: z.array(z.object({ wanneer: z.string().max(40), wat: z.string().max(400) })).max(12).optional(),
+    })
+    .optional(),
+  tests: z
+    .array(
+      z.object({
+        id: z.string().trim().min(1).max(40),
+        status: z.string().trim().min(1).max(80),
+        live: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+        url: z.string().url().max(500).optional(),
+      }),
+    )
+    .max(6)
+    .optional(),
 })
 
 export const repliesInSchema = z.object({ replies: z.array(incomingReplySchema).min(1).max(100) })

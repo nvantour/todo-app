@@ -1,4 +1,4 @@
-import type { AppData, ReactionRequest, Reply, ReplyChannel, ReplyGroup, ReplyMessage, ReplyReaction, ReplyStatus, ReplyTarget } from '../model/types'
+import type { AppData, ReactionRequest, Reply, ReplyChannel, ReplyGroup, ReplyMessage, ReplyReaction, ReplyStatus, ReplyTarget, ReplyTest, ReplyZaak } from '../model/types'
 
 /** Wat Claude (met concept) of de scan op de server (zonder concept: `draft` leeg) aanlevert voor één gesprek. */
 export interface IncomingReply {
@@ -16,18 +16,45 @@ export interface IncomingReply {
   group?: ReplyGroup
   /** Voorstel voor "Op je lijst" (Claude). Ontbreekt = wat er al stond. */
   task?: string
+  /** Een beslissing met opties en advies (Claude). Ontbreekt = wat er al stond. */
+  zaak?: ReplyZaak
+  /** Stand van de tests uit Airtable (Claude). Ontbreekt = wat er al stond. */
+  tests?: ReplyTest[]
+  /** Opvolgen (scan): het laatste bericht is van Nino zelf; dat telt hier niet als "al beantwoord". */
+  followUp?: boolean
 }
 
 /** Groepen op de tab, in volgorde, met de uitleg eronder. */
-export const GROUPS: { key: ReplyGroup; title: string; hint: string }[] = [
+/** 'zaken' kiest Claude niet zelf: een kaart met een zaak staat daar vanzelf. */
+export type GroupKey = ReplyGroup | 'zaken'
+
+export const GROUPS: { key: GroupKey; title: string; hint: string }[] = [
   { key: 'vandaag', title: 'Vandaag', hint: 'Vervalt vandaag, of doet schade als het blijft liggen.' },
+  { key: 'zaken', title: 'Zaken', hint: 'Hier moet jij iets beslissen. Open de zaak voor de opties en het advies.' },
   { key: 'checken', title: 'Even checken', hint: 'Een kort antwoord, een afspraak, even kijken.' },
   { key: 'opvolgen', title: 'Opvolgen', hint: 'Jij vroeg iets en er kwam nog geen antwoord.' },
   { key: 'lijst', title: 'Naar je lijst', hint: 'Later lezen of doen.' },
   { key: 'archiveren', title: 'Archiveren', hint: 'Hoeft volgens Claude geen antwoord.' },
 ]
 
-export const groupOf = (r: Pick<Reply, 'group'>): ReplyGroup => (r.group && GROUPS.some((g) => g.key === r.group) ? r.group : 'checken')
+const CLAUDE_GROUPS: ReplyGroup[] = ['vandaag', 'checken', 'opvolgen', 'lijst', 'archiveren']
+
+/** Waar een kaart staat. Een zaak staat onder Zaken; een herinnering die afging, en een opvolgkaart, onder Opvolgen. */
+export function groupOf(r: Pick<Reply, 'group' | 'zaak' | 'snoozeUntil' | 'followUp'>): GroupKey {
+  if (r.zaak) return 'zaken'
+  if (r.snoozeUntil || r.followUp) return 'opvolgen'
+  return r.group && CLAUDE_GROUPS.includes(r.group) ? r.group : 'checken'
+}
+
+/** Weggezet met "Herinner me" en nog niet aan de beurt. */
+export const isSnoozed = (r: Pick<Reply, 'snoozeUntil'>, now = Date.now()) => !!r.snoozeUntil && Date.parse(r.snoozeUntil) > now
+
+/** De herinneringen die nog moeten komen, eerstvolgende eerst. */
+export function snoozedReplies(data: AppData, now = Date.now()): Reply[] {
+  return data.replies
+    .filter((r) => (r.status === 'open' || r.status === 'failed') && isSnoozed(r, now))
+    .sort((a, b) => (a.snoozeUntil ?? '').localeCompare(b.snoozeUntil ?? ''))
+}
 
 /** Dichte kaarten van de laatste 24 uur, voor het paneel onder de kanalen. Nieuwste eerst. */
 export function recentlyClosed(data: AppData, now = Date.now()): Reply[] {
@@ -88,7 +115,7 @@ export function normalizeReply(id: string, raw: Raw): Reply {
 export function visibleReplies(data: AppData, now = Date.now()): Reply[] {
   const day = 24 * 3600_000
   return data.replies
-    .filter((r) => r.status !== 'dismissed' && (r.status !== 'sent' || (r.sentAt && now - Date.parse(r.sentAt) < day)))
+    .filter((r) => r.status !== 'dismissed' && !isSnoozed(r, now) && (r.status !== 'sent' || (r.sentAt && now - Date.parse(r.sentAt) < day)))
     .sort((a, b) => rank(a) - rank(b) || lastAt(b).localeCompare(lastAt(a)))
 }
 
@@ -96,7 +123,7 @@ const rank = (r: Reply) => (r.status === 'failed' ? 0 : r.status === 'open' ? 1 
 const lastAt = (r: Reply) => r.messages.at(-1)?.at ?? r.createdAt
 
 /** Teller in het menu: wat op Nino wacht (open of mislukt). */
-export const waitingReplies = (data: AppData) => data.replies.filter((r) => r.status === 'open' || r.status === 'failed').length
+export const waitingReplies = (data: AppData, now = Date.now()) => data.replies.filter((r) => (r.status === 'open' || r.status === 'failed') && !isSnoozed(r, now)).length
 
 /**
  * Een nieuwe ronde van Claude samenvoegen met wat er al staat (zelfde kanaal + externalId = zelfde gesprek).
@@ -132,7 +159,7 @@ export function answeredByMe(messages: ReplyMessage[], fromApp: ReactionRequest[
 export type ReplyChange = 'created' | 'updated' | 'reopened' | 'closed' | 'skipped'
 
 export function mergeReply(existing: Reply | undefined, input: IncomingReply, stamp: string, newId: () => string): { reply: Reply; change: ReplyChange } {
-  const base = {
+  const base: Pick<Reply, 'channel' | 'externalId' | 'title' | 'who' | 'url' | 'target' | 'messages' | 'reason' | 'group' | 'task' | 'zaak' | 'tests' | 'followUp'> = {
     channel: input.channel,
     externalId: input.externalId,
     title: input.title,
@@ -143,8 +170,14 @@ export function mergeReply(existing: Reply | undefined, input: IncomingReply, st
     reason: input.reason ?? '',
     ...(input.group ? { group: input.group } : existing?.group ? { group: existing.group } : {}),
     ...(input.task ? { task: input.task } : existing?.task ? { task: existing.task } : {}),
+    ...(input.zaak ? { zaak: input.zaak } : existing?.zaak ? { zaak: existing.zaak } : {}),
+    ...(input.tests ? { tests: input.tests } : existing?.tests ? { tests: existing.tests } : {}),
   }
-  const answered = answeredByMe(base.messages, existing?.reactionQueue)
+  // Opvolgen blijft zolang jouw bericht het laatste is; komt er antwoord, dan wordt het een gewone kaart.
+  const waiting = (input.followUp || existing?.followUp) && !!base.messages.at(-1)?.mine
+  if (waiting) Object.assign(base, { followUp: true })
+  // Bij opvolgen is jouw bericht juist het laatste: dat is geen "al beantwoord".
+  const answered = !base.followUp && answeredByMe(base.messages, existing?.reactionQueue)
   if (!existing) {
     if (answered) return { change: 'skipped', reply: { ...base, id: '', projectId: input.projectId ?? null, draft: input.draft, draftEdited: false, status: 'dismissed', error: null, approvedAt: null, sentAt: null, createdAt: stamp, updatedAt: stamp } }
     return {
@@ -163,16 +196,27 @@ export function mergeReply(existing: Reply | undefined, input: IncomingReply, st
     // telt een bericht van vóór het negeren elke ronde opnieuw als nieuw).
     const since = existing.status === 'sent' ? (existing.sentAt ?? existing.updatedAt) : existing.updatedAt
     const fresh = input.messages.some((m) => !m.mine && m.at && m.at > since)
-    if (!fresh) return { reply: existing, change: 'skipped' }
+    // Opvolgen: een gesprek dat je zelf beantwoordde (of verstuurde) en waar daarna niets meer op kwam. Eén keer:
+    // zet je de opvolgkaart weg, dan blijft hij weg tot er weer antwoord is geweest.
+    const followUpNow = !!input.followUp && !!waiting && (!existing.followUp || existing.status === 'sent')
+    if (!fresh && !followUpNow) return { reply: existing, change: 'skipped' }
     const rest: Reply = { ...existing }
     delete rest.closedBy
     delete rest.closedNote
     delete rest.closedAt
+    delete rest.snoozeUntil
+    if (!waiting) delete rest.followUp
     return { change: 'reopened', reply: { ...rest, ...base, projectId: input.projectId ?? existing.projectId, draft: input.draft, draftEdited: false, status: 'open', error: null, approvedAt: null, updatedAt: stamp } }
   }
   // open of failed
   const draft = existing.draftEdited || !input.draft ? existing.draft : input.draft
-  return { change: 'updated', reply: { ...existing, ...base, projectId: input.projectId ?? existing.projectId, draft, updatedAt: stamp } }
+  const updated: Reply = { ...existing, ...base, projectId: input.projectId ?? existing.projectId, draft, updatedAt: stamp }
+  if (!waiting) delete updated.followUp
+  // Weggezet met "Herinner me", maar er kwam intussen een nieuw bericht van een ander: dan meteen terug.
+  const lastOld = existing.messages.at(-1)
+  const lastNew = base.messages.at(-1)
+  if (updated.snoozeUntil && lastNew && !lastNew.mine && (!lastOld || !sameMessage(lastOld, lastNew))) delete updated.snoozeUntil
+  return { change: 'updated', reply: updated }
 }
 
 // --- Emoji op berichten ---

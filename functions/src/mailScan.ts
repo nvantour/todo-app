@@ -431,3 +431,79 @@ export function mergeNotices(cards: IncomingReply[]): IncomingReply[] {
   }
   return [...byKey.values()]
 }
+
+// --- opvolgen: jij vroeg iets en er kwam geen antwoord ---
+
+/** Na zoveel werkdagen zonder antwoord komt een vraag van jou onder Opvolgen. */
+export const FOLLOW_UP_WORKDAYS = 5
+/** Verzonden mail ouder dan dit telt niet meer mee. */
+export const FOLLOW_UP_MAX_DAYS = 21
+export const SENT_QUERY = `in:sent newer_than:${FOLLOW_UP_MAX_DAYS}d`
+
+/** Het moment `n` werkdagen vóór `now` (za en zo tellen niet), in ms. */
+export function workdaysBefore(now: number, n: number): number {
+  const d = new Date(now)
+  let left = n
+  while (left > 0) {
+    d.setUTCDate(d.getUTCDate() - 1)
+    const day = d.getUTCDay()
+    if (day !== 0 && day !== 6) left--
+  }
+  return d.getTime()
+}
+
+/** Ontvangers (Aan en Cc) behalve jijzelf, en alleen mensen (geen no-reply of meldingsadressen). */
+function people(m: GmailMessage, me: string): { name: string; email: string }[] {
+  const split = (h: string) => h.split(/,(?=(?:[^"]*"[^"]*")*[^"]*$)/).map((x) => x.trim()).filter((x) => x.includes('@'))
+  return [...split(mailHeader(m, 'To')), ...split(mailHeader(m, 'Cc'))]
+    .map(person)
+    .filter((p) => {
+      if (normAddress(p.email) === normAddress(me)) return false
+      const [local = '', domain = ''] = p.email.split('@')
+      return !AUTO_LOCAL.test(local) && !AUTO_DOMAIN.test(domain)
+    })
+}
+
+/**
+ * Eerste blik, alleen kopregels: het laatste bericht is van jou, aan een mens, verstuurd tussen
+ * FOLLOW_UP_MAX_DAYS dagen en FOLLOW_UP_WORKDAYS werkdagen geleden. Of het een vraag was, ziet pas `followUpCard`.
+ */
+export function followUpCandidate(thread: GmailThread, me: string, now: number): boolean {
+  const last = liveMessages(thread).at(-1)
+  if (!last || classify(last, me) !== 'mine') return false
+  const t = at(last)
+  if (t > workdaysBefore(now, FOLLOW_UP_WORKDAYS) || t < now - FOLLOW_UP_MAX_DAYS * 86_400_000) return false
+  if (AUTO_SUBJECT.test(mailHeader(last, 'Subject').trim())) return false
+  return people(last, me).length > 0
+}
+
+/** Kaart onder Opvolgen. Alleen als je laatste mail een vraag bevat (een vraagteken in je eigen tekst). Verwacht format=full. */
+export function followUpCard(thread: GmailThread, me: string, now: number): IncomingReply | null {
+  if (!followUpCandidate(thread, me, now)) return null
+  const msgs = liveMessages(thread)
+  const last = msgs.at(-1)!
+  if (hasCalendarPart(last.payload)) return null
+  const mine = stripQuoted(bodyText(last.payload)) || tidy(decodeEntities(last.snippet ?? ''))
+  if (!mine.includes('?')) return null
+  const to = people(last, me).map((p) => p.name)
+  const who = to.length > 2 ? `${to.slice(0, 2).join(', ')} +${to.length - 2}` : to.join(', ')
+  const subject = cleanSubject(mailHeader(last, 'Subject') || mailHeader(msgs[0], 'Subject'))
+  const sent = new Date(at(last)).toLocaleDateString('nl-NL', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'Europe/Amsterdam' })
+  return {
+    channel: 'mail',
+    externalId: `gmail:${thread.id}`,
+    title: subject || '(geen onderwerp)',
+    who,
+    url: `${APP_URL}/mail#mail-${thread.id}`,
+    target: { threadId: thread.id },
+    messages: msgs.slice(-3).map((m): ReplyMessage => {
+      const isMine = classify(m, me) === 'mine'
+      const text = stripQuoted(bodyText(m.payload)) || tidy(decodeEntities(m.snippet ?? ''))
+      return { author: person(mailHeader(m, 'From')).name, text: clip(text), at: iso(m), ...(isMine ? { mine: true } : {}) }
+    }),
+    draft: '',
+    reason: `Je vroeg ${who} iets op ${sent}; nog geen antwoord.`,
+    group: 'opvolgen',
+    followUp: true,
+  }
+}

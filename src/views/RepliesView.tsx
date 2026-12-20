@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
-import { Check, ChevronRight, ExternalLink, RotateCcw } from 'lucide-react'
+import { ArrowLeft, BellRing, Check, ChevronRight, ExternalLink, RotateCcw } from 'lucide-react'
 import type { Reply, ReplyChannel } from '../model/types'
 import { store, useAppData } from '../data/store'
-import { CHANNELS, CHANNEL_NAME, GROUPS, groupOf, recentlyClosed, visibleReplies } from '../data/replies'
+import { CHANNELS, CHANNEL_NAME, GROUPS, groupOf, recentlyClosed, snoozedReplies, visibleReplies } from '../data/replies'
 import { dismissReply, reopenReply } from '../data/sendReply'
-import { liveCard, pruneChecks, startBatch, toggleCheck, undoBatch, useReplyBatch, type ReplyAction } from '../data/replyBatch'
+import { DEFAULT_LATER, LATER_CHOICES, laterAt, liveCard, pruneChecks, setLater, startBatch, toggleCheck, undoBatch, useReplyBatch, type LaterKey, type ReplyAction } from '../data/replyBatch'
+import { TestChips, ZaakBlock, ZaakTeaser } from './replies/Zaak'
 import { MailOptionsFoot, MailOptionsHead, useMailCompose } from './replies/MailOptions'
 import { isInternal } from '../lib/sources'
-import { Link } from 'react-router-dom'
+import { Link, useParams } from 'react-router-dom'
 import { LiveMailThread, SignaturePreview } from './replies/mailLive'
 import { useMailThread, useSignature } from './replies/mailData'
 import { BrandMark, ChatThread } from './replies/ChannelLook'
@@ -25,6 +26,7 @@ export function RepliesView() {
   const data = useAppData()
   const replies = visibleReplies(data)
   const batch = useReplyBatch()
+  const { id: zaakId } = useParams()
   const [filter, setFilter] = useState<ReplyChannel | 'all'>('all')
   const [closedOpen, setClosedOpen] = useState(false)
   const count = (c: ReplyChannel) => replies.filter((r) => r.channel === c && (r.status === 'open' || r.status === 'failed')).length
@@ -32,15 +34,50 @@ export function RepliesView() {
   const closed = recentlyClosed(data)
   const answered = closed.filter((r) => r.closedBy === 'answered').length
   const byMe = closed.length - answered
-  const checkedCount = Object.keys(batch.checks).length
-
   // Vinkjes van kaarten die intussen elders zijn afgehandeld, horen er niet meer bij.
   const openKey = replies.filter((r) => r.status === 'open' || r.status === 'failed').map((r) => r.id).join(',')
   useEffect(() => {
     pruneChecks(new Set(openKey.split(',').filter(Boolean)))
   }, [openKey])
 
-  const closedLabel = [answered ? `${answered} al beantwoord` : '', byMe ? `${byMe} door jou afgehandeld` : ''].filter(Boolean).join(' · ')
+  const snoozed = snoozedReplies(data)
+  const closedLabel = [answered ? `${answered} al beantwoord` : '', byMe ? `${byMe} door jou afgehandeld` : '', snoozed.length ? `${snoozed.length} ${snoozed.length === 1 ? 'herinnering' : 'herinneringen'}` : '']
+    .filter(Boolean)
+    .join(' · ')
+
+  // Zaakpagina: /antwoorden/<id>.
+  const zaak = zaakId ? data.replies.find((r) => r.id === zaakId) : undefined
+  if (zaakId) {
+    return (
+      <>
+        <Link className="linkbtn zaak-back" to="/antwoorden">
+          <ArrowLeft size={15} /> Terug naar Antwoorden
+        </Link>
+        {!zaak ? (
+          <div className="empty">
+            <strong>Deze zaak bestaat niet meer</strong>
+            Misschien is hij al afgehandeld.
+          </div>
+        ) : (
+          <>
+            <header className="view-header">
+              <h1>{zaak.title}</h1>
+              <p>
+                {zaak.who} · {CHANNEL_NAME[zaak.channel]}
+              </p>
+            </header>
+            {zaak.zaak && <ZaakBlock reply={zaak} />}
+            {zaak.status === 'open' || zaak.status === 'failed' || zaak.status === 'approved' ? (
+              <ReplyCard key={`${zaak.id}-${zaak.draft.length}-${zaak.draft.slice(0, 20)}`} reply={zaak} projectName={data.projects.find((p) => p.id === zaak.projectId)} checks={batch.checks[zaak.id] ?? []} busy={!!batch.pending} />
+            ) : (
+              <p className="zaak__closed">Deze zaak is afgehandeld{zaak.closedNote ? `: ${zaak.closedNote}` : ''}.</p>
+            )}
+          </>
+        )}
+        <BatchBar batch={batch} />
+      </>
+    )
+  }
 
   return (
     <>
@@ -67,6 +104,27 @@ export function RepliesView() {
           </button>
         )}
       </div>
+
+      {closedOpen && snoozed.length > 0 && (
+        <section className="reply-closed" aria-label="Herinneringen">
+          <p className="reply-closed__intro">Weggezet met Herinner me. Ze komen terug onder Opvolgen, of eerder als er een nieuw bericht is.</p>
+          <ul>
+            {snoozed.map((r) => (
+              <li key={r.id}>
+                <span className="reply-closed__ch">{CHANNEL_NAME[r.channel]}</span>
+                <span className="reply-closed__what">
+                  <b>{r.who || r.title}</b>
+                  {r.who && r.title && r.title !== r.who ? ` · ${r.title}` : ''}
+                  <span className="reply-closed__note"> · terug {time(r.snoozeUntil ?? null)}</span>
+                </span>
+                <button className="btn" onClick={() => store.updateReply(r.id, { snoozeUntil: '' })}>
+                  <BellRing size={14} /> Nu terugzetten
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       {closedOpen && closed.length > 0 && (
         <section className="reply-closed" aria-label="Niet in de lijst, afgelopen 24 uur">
@@ -105,13 +163,27 @@ export function RepliesView() {
               {g.title} <span className="reply-group__n">{list.length}</span>
             </h2>
             <p className="reply-group__hint">{g.hint}</p>
-            {list.map((r) => (
-              <ReplyCard key={r.id} reply={r} projectName={data.projects.find((p) => p.id === r.projectId)} checks={batch.checks[r.id] ?? []} busy={!!batch.pending} />
-            ))}
+            {list.map((r) =>
+              g.key === 'zaken' ? (
+                <ZaakTeaser key={r.id} reply={r} />
+              ) : (
+                <ReplyCard key={r.id} reply={r} projectName={data.projects.find((p) => p.id === r.projectId)} checks={batch.checks[r.id] ?? []} busy={!!batch.pending} />
+              ),
+            )}
           </section>
         )
       })}
 
+      <BatchBar batch={batch} />
+    </>
+  )
+}
+
+/** Onderin: hoeveel aangevinkt, Verwerk vinkjes, aftellen met Ongedaan maken, en de uitslag. */
+function BatchBar({ batch }: { batch: ReturnType<typeof useReplyBatch> }) {
+  const checkedCount = Object.keys(batch.checks).length
+  return (
+    <>
       {(checkedCount > 0 || batch.pending || batch.done) && (
         <div className={`reply-bar${batch.pending ? ' is-pending' : ''}`} role="status">
           {batch.pending ? (
@@ -281,6 +353,7 @@ function ReplyCard({ reply, projectName, checks, busy }: { reply: Reply; project
       </div>
 
       {reply.reason && <p className="reply__reason">{reply.reason}</p>}
+      <TestChips tests={reply.tests} />
 
       {!isMail && (
         <>
@@ -319,6 +392,7 @@ function ReplyCard({ reply, projectName, checks, busy }: { reply: Reply; project
             <Choice id={reply.id} action="send" on={checks.includes('send')} disabled={!canSend} label={sendLabel} />
             <Choice id={reply.id} action="dismiss" on={checks.includes('dismiss')} label={isMail ? 'Archiveren zonder antwoord' : 'Geen antwoord nodig'} />
             <Choice id={reply.id} action="task" on={checks.includes('task')} label={`Op je lijst: ${reply.task?.trim() || `Antwoorden: ${reply.title}`}`} />
+            <LaterChoice id={reply.id} on={checks.includes('later')} />
           </fieldset>
         ) : reply.status === 'approved' ? (
           <button className="btn" onClick={() => reopenReply(reply)} title="Nog niet versturen">
@@ -354,6 +428,26 @@ function ReplyCard({ reply, projectName, checks, busy }: { reply: Reply; project
           </div>
         ))}
     </article>
+  )
+}
+
+/** "Herinner me": kaart weg tot het gekozen moment, dan terug onder Opvolgen. */
+function LaterChoice({ id, on }: { id: string; on: boolean }) {
+  const batch = useReplyBatch()
+  const key: LaterKey = batch.later[id] ?? DEFAULT_LATER
+  const when = laterAt(key).toLocaleDateString('nl-NL', { weekday: 'short', day: 'numeric', month: 'short' })
+  return (
+    <span className={`choice is-later${on ? ' is-on' : ''}`}>
+      <input type="checkbox" id={`later-${id}`} checked={on} onChange={() => toggleCheck(id, 'later')} />
+      <label htmlFor={`later-${id}`}>Herinner me</label>
+      <select aria-label="Wanneer" value={key} onChange={(e) => setLater(id, e.target.value as LaterKey)} title={`${when}, 9:00`}>
+        {LATER_CHOICES.map((c) => (
+          <option key={c.key} value={c.key}>
+            {c.label}
+          </option>
+        ))}
+      </select>
+    </span>
   )
 }
 

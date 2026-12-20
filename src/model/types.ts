@@ -249,6 +249,36 @@ export interface Reply {
   /** Korte uitleg bij het sluiten, voor het paneel "al beantwoord" ("via Google Chat", "taak gemaakt"). */
   closedNote?: string
   closedAt?: string
+  /** Een vraag waar Nino over moet beslissen (Claude). Een kaart met een zaak staat onder Zaken en heeft een eigen pagina. */
+  zaak?: ReplyZaak
+  /** Tests uit Airtable waar het gesprek over gaat, met hun stand (Claude). */
+  tests?: ReplyTest[]
+  /** "Herinner me": de kaart is weg tot dit moment (ISO) en komt dan terug onder Opvolgen. */
+  snoozeUntil?: string
+  /** Opvolgen: Nino stuurde het laatste bericht en wacht op antwoord (de scan, uit Verzonden). Gaat dicht zodra er antwoord komt. */
+  followUp?: boolean
+}
+
+export interface ReplyZaak {
+  /** Wat er speelt, in 1-3 zinnen. */
+  speelt: string
+  /** De keuzes, met voor en tegen. `tekst` = het antwoord als Nino deze kiest. */
+  opties: { titel: string; voor?: string; tegen?: string; tekst?: string }[]
+  /** Welke optie Claude zou kiezen en waarom (titel van de optie + korte reden). */
+  advies?: string
+  /** Waar Nino op moet letten voor hij beslist. */
+  letOp?: string
+  /** Eerdere momenten in dit dossier, oudste eerst. */
+  dossier?: { wanneer: string; wat: string }[]
+}
+
+export interface ReplyTest {
+  /** Test-ID zoals in Airtable, bijv. "ID66". */
+  id: string
+  status: string
+  /** Geplande of echte livedatum (YYYY-MM-DD). */
+  live?: string
+  url?: string
 }
 
 /** Groepen op de tab Antwoorden, in deze volgorde. */

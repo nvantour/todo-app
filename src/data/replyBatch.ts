@@ -7,13 +7,47 @@ import type { OutgoingFile } from '../mail/mail'
 import { store } from './store'
 import { approveReply, archiveMail, dismissReply, taskFromReply } from './sendReply'
 
-/** send = versturen (mail ook doorsturen), dismiss = geen antwoord nodig (mail: archiveren), task = op je lijst. */
-export type ReplyAction = 'send' | 'dismiss' | 'task'
+/** send = versturen (mail ook doorsturen), dismiss = geen antwoord nodig (mail: archiveren), task = op je lijst, later = herinner me. */
+export type ReplyAction = 'send' | 'dismiss' | 'task' | 'later'
+
+/** Wanneer "Herinner me" de kaart terugzet. Altijd om 9:00, op een werkdag. */
+export const LATER_CHOICES = [
+  { key: 'morgen', label: 'morgen' },
+  { key: 'twee', label: 'over 2 werkdagen' },
+  { key: 'maandag', label: 'maandag' },
+  { key: 'week', label: 'over een week' },
+] as const
+export type LaterKey = (typeof LATER_CHOICES)[number]['key']
+export const DEFAULT_LATER: LaterKey = 'twee'
+
+/** Het moment voor een keuze, vanaf `now`: om 9:00 lokale tijd, op een werkdag. */
+export function laterAt(key: LaterKey, now = new Date()): Date {
+  const d = new Date(now)
+  d.setHours(9, 0, 0, 0)
+  const nextWorkday = () => {
+    do d.setDate(d.getDate() + 1)
+    while (d.getDay() === 0 || d.getDay() === 6)
+  }
+  if (key === 'morgen') nextWorkday()
+  else if (key === 'twee') {
+    nextWorkday()
+    nextWorkday()
+  } else if (key === 'maandag') {
+    do d.setDate(d.getDate() + 1)
+    while (d.getDay() !== 1)
+  } else {
+    d.setDate(d.getDate() + 7)
+    while (d.getDay() === 0 || d.getDay() === 6) d.setDate(d.getDate() + 1)
+  }
+  return d
+}
 
 export const UNDO_SECONDS = 6
 
 interface BatchState {
   checks: Record<string, ReplyAction[]>
+  /** Bij "Herinner me": wanneer (ontbreekt = DEFAULT_LATER). */
+  later: Record<string, LaterKey>
   /** Aftellen loopt: over hoeveel seconden het gebeurt. */
   pending: { left: number; ids: string[] } | null
   /** Korte uitslag van de laatste keer. */
@@ -31,7 +65,7 @@ function loadChecks(): BatchState['checks'] {
   }
 }
 
-let state: BatchState = { checks: typeof localStorage === 'undefined' ? {} : loadChecks(), pending: null, done: null }
+let state: BatchState = { checks: typeof localStorage === 'undefined' ? {} : loadChecks(), later: {}, pending: null, done: null }
 const listeners = new Set<() => void>()
 let timer: ReturnType<typeof setInterval> | null = null
 
@@ -69,15 +103,24 @@ export function useReplyBatch(): BatchState {
 
 export const isChecked = (id: string, a: ReplyAction) => !!state.checks[id]?.includes(a)
 
-/** Vinkje aan of uit. Versturen en "geen antwoord nodig" sluiten elkaar uit; "op je lijst" kan erbij. */
+/** Deze drie sluiten elkaar uit: versturen, geen antwoord nodig, en herinner me (= nu nog niet). "Op je lijst" kan erbij. */
+const EXCLUSIVE: ReplyAction[] = ['send', 'dismiss', 'later']
+
+/** Vinkje aan of uit. */
 export function toggleCheck(id: string, a: ReplyAction): void {
   const cur = state.checks[id] ?? []
-  let next = cur.includes(a) ? cur.filter((x) => x !== a) : [...cur.filter((x) => (a === 'send' ? x !== 'dismiss' : a === 'dismiss' ? x !== 'send' : true)), a]
+  let next = cur.includes(a) ? cur.filter((x) => x !== a) : [...cur.filter((x) => !(EXCLUSIVE.includes(a) && EXCLUSIVE.includes(x))), a]
   next = next.filter((x, i) => next.indexOf(x) === i)
   const checks = { ...state.checks }
   if (next.length) checks[id] = next
   else delete checks[id]
   set({ checks, done: null })
+}
+
+/** Kies wanneer "Herinner me" de kaart terugzet, en zet het vinkje aan. */
+export function setLater(id: string, key: LaterKey): void {
+  set({ later: { ...state.later, [id]: key }, done: null })
+  if (!isChecked(id, 'later')) toggleCheck(id, 'later')
 }
 
 /** Vinkjes van kaarten die er niet meer open staan, opruimen (bijvoorbeeld elders afgehandeld). */
@@ -121,7 +164,7 @@ function stopTimer() {
 /** Uitvoeren wat aangevinkt is, kaart voor kaart. Mislukt versturen, dan staat de kaart rood met de reden. */
 export async function runBatch(ids: string[]): Promise<void> {
   const replies = store.getSnapshot().replies
-  const count = { sent: 0, fwd: 0, queued: 0, task: 0, archived: 0, dismissed: 0 }
+  const count = { sent: 0, fwd: 0, queued: 0, task: 0, archived: 0, dismissed: 0, later: 0 }
   const checks = { ...state.checks }
   const jobs: Promise<void>[] = []
   for (const id of ids) {
@@ -151,6 +194,9 @@ export async function runBatch(ids: string[]): Promise<void> {
         dismissReply(r, 'geen antwoord nodig')
         count.dismissed++
       }
+    } else if (actions.includes('later')) {
+      store.updateReply(id, { snoozeUntil: laterAt(state.later[id] ?? DEFAULT_LATER).toISOString() })
+      count.later++
     } else if (actions.includes('task')) {
       dismissReply(r, 'taak gemaakt')
     }
@@ -159,7 +205,7 @@ export async function runBatch(ids: string[]): Promise<void> {
   await Promise.all(jobs)
 }
 
-function summary(c: { sent: number; fwd: number; queued: number; task: number; archived: number; dismissed: number }): string {
+function summary(c: { sent: number; fwd: number; queued: number; task: number; archived: number; dismissed: number; later: number }): string {
   const parts: string[] = []
   if (c.sent) parts.push(`${c.sent} verstuurd`)
   if (c.queued) parts.push(`${c.queued} gaat via je laptop de deur uit`)
@@ -167,6 +213,7 @@ function summary(c: { sent: number; fwd: number; queued: number; task: number; a
   if (c.task) parts.push(`${c.task} ${c.task === 1 ? 'taak' : 'taken'} in Taken`)
   if (c.archived) parts.push(`${c.archived} gearchiveerd`)
   if (c.dismissed) parts.push(`${c.dismissed} zonder antwoord afgehandeld`)
+  if (c.later) parts.push(`${c.later} komt later terug`)
   return parts.length ? `Gedaan: ${parts.join(' · ')}.` : 'Er was niets meer te doen.'
 }
 
@@ -176,6 +223,6 @@ export function resetBatchForTests(): void {
   live.drafts.clear()
   live.compose.clear()
   live.files.clear()
-  set({ checks: {}, pending: null, done: null })
+  set({ checks: {}, later: {}, pending: null, done: null })
 }
 
