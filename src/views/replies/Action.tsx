@@ -23,13 +23,8 @@ function Step({ step }: { step: AirtableStep }) {
  * Wat Claude in Airtable wil aanpassen, boven het antwoord. Alleen een voorstel: het vinkje onderaan voert het uit
  * (zie runAction). Heeft Nino om iets anders gevraagd, dan staat hier de opdracht tot Claude hem heeft opgepakt.
  */
-export function ActionBlock({ reply, editable, busy, onOther }: { reply: Reply; editable: boolean; busy: boolean; onOther: () => void }) {
+export function ActionBlock({ reply, editable, busy }: { reply: Reply; editable: boolean; busy: boolean }) {
   const { action, order } = reply
-  const other = editable && (
-    <button className="linkbtn reply-action__other" disabled={busy} onClick={onOther}>
-      Andere opdracht
-    </button>
-  )
 
   if (orderPending(reply) && order) {
     return (
@@ -59,7 +54,6 @@ export function ActionBlock({ reply, editable, busy, onOther }: { reply: Reply; 
           <span className="reply-action__title">Je vroeg: {order.text}</span>
           <span>{order.note}</span>
         </div>
-        {other}
       </div>
     )
   }
@@ -93,47 +87,49 @@ export function ActionBlock({ reply, editable, busy, onOther }: { reply: Reply; 
           </span>
         )}
       </div>
-      {action.status !== 'running' && other}
     </div>
   )
 }
 
-/** Het veld "Opdracht aan Claude", onder het antwoord. Versturen zet de opdracht op de kaart; Claude pakt hem op. */
-export function OrderField({ reply, busy, onClose }: { reply: Reply; busy: boolean; onClose: () => void }) {
+/**
+ * Het veld "Opdracht aan Claude", onder het antwoord. Staat altijd open op kaarten waar Claude iets kan doen
+ * (Nino, 2026-12-20: geen linkje, een open veld). Versturen zet de opdracht op de kaart; Claude pakt hem op.
+ */
+export function OrderField({ reply, busy }: { reply: Reply; busy: boolean }) {
   const [text, setText] = useState('')
   const send = () => {
-    if (!text.trim()) return
+    if (!text.trim() || busy) return
     giveOrder(reply, text)
-    onClose()
+    setText('')
   }
+  const proposal = !!reply.action && reply.action.status !== 'done'
+  const hint = proposal ? 'Iets anders? Zeg het tegen Claude.' : 'Wat moet Claude doen?'
   return (
     <div className="reply-order">
       <label className="reply-order__label" htmlFor={`order-${reply.id}`}>
         <Sparkle size={13} aria-hidden="true" /> Opdracht aan Claude
       </label>
-      <textarea
-        id={`order-${reply.id}`}
-        className="reply__draft reply-order__text"
-        placeholder="Wat moet Claude in Airtable doen? Bijvoorbeeld: zet terug naar Test ideas."
-        value={text}
-        disabled={busy}
-        autoFocus
-        rows={1}
-        onChange={(e) => setText(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) send()
-          if (e.key === 'Escape') onClose()
-        }}
-      />
-      <div className="reply-order__foot">
+      <div className="reply-order__row">
+        <textarea
+          id={`order-${reply.id}`}
+          className="reply__draft reply-order__text"
+          placeholder={hint}
+          value={text}
+          disabled={busy}
+          rows={1}
+          onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) send()
+            if (e.key === 'Escape') setText('')
+          }}
+        />
         <button className="btn is-claude" disabled={busy || !text.trim()} onClick={send}>
           Vraag Claude
         </button>
-        <button className="btn" onClick={onClose}>
-          Annuleer
-        </button>
-        <small>Claude zet eerst een voorstel op de kaart. Er verandert niets tot jij het aanvinkt.</small>
       </div>
+      <small className="reply-order__fine">
+        {proposal ? '' : 'Bijvoorbeeld: zet terug naar Test ideas. '}Claude zet eerst een voorstel op de kaart. Er verandert niets tot jij het aanvinkt.
+      </small>
     </div>
   )
 }

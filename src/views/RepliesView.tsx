@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { ArrowLeft, BellRing, Check, ChevronRight, ExternalLink, Inbox, RotateCcw, SlidersHorizontal, Sparkle } from 'lucide-react'
+import { ArrowLeft, BellRing, Check, ChevronRight, ExternalLink, Inbox, RotateCcw, SlidersHorizontal } from 'lucide-react'
 import type { Reply, ReplyChannel } from '../model/types'
 import { store, useAppData } from '../data/store'
 import { CHANNELS, CHANNEL_NAME, GROUPS, actionKey, canOrder, canRunAction, groupOf, orderPending, recentlyClosed, snoozedReplies, visibleReplies } from '../data/replies'
@@ -253,7 +253,6 @@ function ReplyCard({ reply, projectName, checks, busy }: { reply: Reply; project
   // Net een emoji gezet: vragen of het gesprek daarmee klaar is.
   const [reacted, setReacted] = useState<string | null>(null)
   // Het veld "Opdracht aan Claude" staat dicht tot Nino erom vraagt.
-  const [orderOpen, setOrderOpen] = useState(false)
   const box = useRef<HTMLTextAreaElement>(null)
   const locked = reply.status === 'approved' || reply.status === 'sending' || reply.status === 'sent'
   // Teams en Slack gaan via het verzendscript; dat heeft de link naar het juiste gesprek nodig.
@@ -395,7 +394,7 @@ function ReplyCard({ reply, projectName, checks, busy }: { reply: Reply; project
 
       {reply.reason && <p className="reply__reason">{reply.reason}</p>}
       <TestChips tests={reply.tests} />
-      <ActionBlock reply={reply} editable={editable} busy={busy} onOther={() => setOrderOpen(true)} />
+      <ActionBlock reply={reply} editable={editable} busy={busy} />
 
       {!isMail && (
         <>
@@ -406,12 +405,7 @@ function ReplyCard({ reply, projectName, checks, busy }: { reply: Reply; project
 
       {compose}
 
-      {editable && orderOpen && !orderPending(reply) && <OrderField reply={reply} busy={busy} onClose={() => setOrderOpen(false)} />}
-      {editable && !orderOpen && !reply.action && !reply.order && canOrder(reply) && (
-        <button className="linkbtn reply-order__open" disabled={busy} onClick={() => setOrderOpen(true)}>
-          <Sparkle size={13} aria-hidden="true" /> Opdracht aan Claude
-        </button>
-      )}
+      {editable && !orderPending(reply) && canOrder(reply) && <OrderField reply={reply} busy={busy} />}
 
       {reacted && editable && (
         <div className="reply__askdone" role="status">

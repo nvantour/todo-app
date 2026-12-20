@@ -4164,19 +4164,7 @@ body.is-talk-dragging * {
   opacity: 0.5;
 }
 
-/* "Opdracht aan Claude": dicht een stille link onder het antwoord, open een tweede veld. */
-.reply-order__open {
-  margin-top: 4px;
-  min-height: 28px;
-  color: var(--ink-3);
-  font-size: 12.5px;
-}
-
-.reply-order__open svg,
-.reply-order__label svg {
-  color: var(--claude);
-}
-
+/* "Opdracht aan Claude": een open veld onder het antwoord, met de knop ernaast. */
 .reply-order {
   margin-top: 12px;
 }
@@ -4190,9 +4178,23 @@ body.is-talk-dragging * {
   color: var(--ink-3);
 }
 
+.reply-order__label svg {
+  color: var(--claude);
+}
+
+.reply-order__row {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+}
+
 .reply .reply-order__text {
+  flex: 1;
+  min-width: 0;
   margin-top: 0;
   min-height: 44px;
+  max-height: 140px;
+  field-sizing: content;
   border-style: dashed;
   border-radius: 6px;
   border-color: color-mix(in srgb, var(--claude) 55%, var(--line-strong));
@@ -4202,20 +4204,19 @@ body.is-talk-dragging * {
   outline-color: var(--claude);
 }
 
-.reply-order__foot {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-top: 8px;
+.reply-order__row .btn {
+  flex: none;
+  min-height: 44px;
 }
 
-.reply-order__foot small {
+.reply-order__fine {
+  display: block;
+  margin-top: 4px;
   color: var(--ink-3);
   font-size: 12px;
 }
 
-/* Telefoon: de link komt onder het voorstel, zodat de wijziging de volle breedte heeft. */
+/* Telefoon: Intrekken komt onder het voorstel, en de knop onder het opdrachtveld. */
 @media (max-width: 760px) {
   .reply-action {
     flex-wrap: wrap;
@@ -4227,5 +4228,10 @@ body.is-talk-dragging * {
 
   .reply-action__other {
     margin-left: 26px;
+  }
+
+  .reply-order__row {
+    flex-direction: column;
+    align-items: stretch;
   }
 }
