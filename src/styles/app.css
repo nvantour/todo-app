@@ -4027,3 +4027,205 @@ body.is-talk-dragging * {
     display: none;
   }
 }
+
+/* ---------- Antwoorden: actie in Airtable en opdracht aan Claude ---------- */
+
+/* Het voorstel van Claude, boven het antwoord. Altijd in de kleur van Claude, los van de kleur van het kanaal. */
+.reply-action {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin-top: 12px;
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--claude) 45%, var(--line-strong));
+  border-radius: var(--r-md);
+  background: color-mix(in srgb, var(--claude) 8%, var(--surface));
+  font-size: 13px;
+}
+
+.reply-action__mark {
+  flex: none;
+  margin-top: 3px;
+  color: var(--claude);
+}
+
+.reply-action__body {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 4px;
+}
+
+.reply-action__body small {
+  color: var(--ink-3);
+  font-size: 12px;
+}
+
+.reply-action__title {
+  font-weight: 600;
+}
+
+.reply-action__quote {
+  color: var(--ink-2);
+}
+
+.reply-action__step {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 7px;
+}
+
+.reply-action__step b {
+  font-weight: 600;
+}
+
+.reply-action__field {
+  color: var(--ink-3);
+}
+
+.reply-action__steps {
+  margin: 0;
+  padding-left: 18px;
+  display: grid;
+  gap: 5px;
+}
+
+.reply-action__other {
+  flex: none;
+  min-height: 24px;
+  color: var(--ink-3);
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+
+.reply-action__done {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ok);
+  font-weight: 500;
+}
+
+.reply-action__error {
+  color: var(--danger);
+}
+
+.reply-action.is-failed {
+  border-color: var(--danger);
+}
+
+.reply-action.is-done {
+  border-color: var(--line-strong);
+  background: transparent;
+}
+
+.reply-action.is-done .reply-action__mark {
+  color: var(--ink-3);
+}
+
+.pill {
+  padding: 1px 9px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-full);
+  background: var(--hover);
+  font-size: 12.5px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.pill.is-new {
+  border-color: var(--claude);
+  color: color-mix(in srgb, var(--claude) 70%, var(--ink));
+}
+
+/* Het vinkje voor de actie valt op tussen de andere vinkjes. */
+.choice.is-claude input {
+  accent-color: var(--claude);
+}
+
+.choice.is-claude {
+  border-color: color-mix(in srgb, var(--claude) 45%, var(--line-strong));
+}
+
+.choice.is-claude.is-on {
+  border-color: var(--claude);
+  background: color-mix(in srgb, var(--claude) 14%, var(--surface));
+  color: color-mix(in srgb, var(--claude) 70%, var(--ink));
+}
+
+.btn.is-claude {
+  border-color: var(--claude);
+  background: var(--claude);
+  color: #fff;
+}
+
+.btn.is-claude:disabled {
+  opacity: 0.5;
+}
+
+/* "Opdracht aan Claude": dicht een stille link onder het antwoord, open een tweede veld. */
+.reply-order__open {
+  margin-top: 4px;
+  min-height: 28px;
+  color: var(--ink-3);
+  font-size: 12.5px;
+}
+
+.reply-order__open svg,
+.reply-order__label svg {
+  color: var(--claude);
+}
+
+.reply-order {
+  margin-top: 12px;
+}
+
+.reply-order__label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 4px;
+  font-size: 12px;
+  color: var(--ink-3);
+}
+
+.reply .reply-order__text {
+  margin-top: 0;
+  min-height: 44px;
+  border-style: dashed;
+  border-radius: 6px;
+  border-color: color-mix(in srgb, var(--claude) 55%, var(--line-strong));
+}
+
+.reply .reply-order__text:focus {
+  outline-color: var(--claude);
+}
+
+.reply-order__foot {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.reply-order__foot small {
+  color: var(--ink-3);
+  font-size: 12px;
+}
+
+/* Telefoon: de link komt onder het voorstel, zodat de wijziging de volle breedte heeft. */
+@media (max-width: 760px) {
+  .reply-action {
+    flex-wrap: wrap;
+  }
+
+  .reply-action__body {
+    flex: 1 1 calc(100% - 30px);
+  }
+
+  .reply-action__other {
+    margin-left: 26px;
+  }
+}

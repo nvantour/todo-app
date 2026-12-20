@@ -1,9 +1,9 @@
 import type { Reply, ReplyCompose, ReplyMessage } from '../model/types'
 import type { OutgoingFile } from '../mail/mail'
 import { store } from './store'
-import { apiCall, hasServer } from './server'
+import { ServerError, apiCall, hasServer } from './server'
 import { newId, nowISO } from './logic'
-import { CHANNEL_NAME, buildReaction, closing, enqueue, stepReaction } from './replies'
+import { CHANNEL_NAME, actionKey, buildReaction, canRunAction, closing, enqueue, stepReaction } from './replies'
 import { logEntry } from './replyRules'
 
 /**
@@ -162,3 +162,34 @@ export function forgetReaction(reply: Reply, reactionId: string): void {
   const now = store.getSnapshot().replies.find((r) => r.id === reply.id) ?? reply
   store.updateReply(reply.id, { reactionQueue: (now.reactionQueue ?? []).filter((q) => q.id !== reactionId) })
 }
+
+/**
+ * Het vinkje bij een actie: de wijziging in Airtable die Claude voorstelde. Alleen deze klik zet het in gang.
+ * `key` is de vingerafdruk van de actie die Nino aanvinkte; is de actie intussen vervangen, dan gebeurt er niets.
+ * De server controleert alles opnieuw (veld, keuze, huidige waarde), schrijft, leest het na en zet de uitslag op
+ * de kaart. Geeft true als alles is uitgevoerd; bij false gaat de rest van de kaart (versturen, afhandelen) niet door.
+ */
+export async function runAction(reply: Reply, key: string): Promise<boolean> {
+  const action = reply.action
+  if (!action || !canRunAction(reply) || key !== actionKey(action)) return false
+  // Testmodus zonder server: doen alsof, zodat de kaart te testen is.
+  if (!hasServer()) {
+    store.updateReply(reply.id, { action: { ...action, status: 'done', error: null, stepsDone: action.steps.length, doneAt: nowISO() } })
+    return true
+  }
+  try {
+    const out = await apiCall<{ done: boolean }>(`/replies/${encodeURIComponent(reply.id)}/action`, { method: 'POST', body: JSON.stringify({ key }) })
+    return out.done
+  } catch (e) {
+    // Loopt hij al (dubbele klik), dan zet de eerste aanroep de uitslag op de kaart.
+    if (e instanceof ServerError && e.code === 'action_running') return false
+    store.updateReply(reply.id, { action: { ...action, status: 'failed', error: e instanceof Error ? e.message : 'Uitvoeren mislukt.', doneAt: nowISO() } })
+    return false
+  }
+}
+
+/** "Opdracht aan Claude": Nino typt wat er moet gebeuren; Claude maakt er een voorstel van (uurronde of /chats-ophalen). */
+export const giveOrder = (reply: Reply, text: string) => store.updateReply(reply.id, { order: { text: text.trim(), at: nowISO() } })
+
+/** De opdracht intrekken zolang Claude hem nog niet heeft opgepakt. Een eerder voorstel komt dan weer in beeld. */
+export const withdrawOrder = (reply: Reply) => store.updateReply(reply.id, { order: null })

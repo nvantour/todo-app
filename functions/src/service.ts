@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import type { AppData, Bucket, NewTodo, Project, ReactionRequest, ReactionStatus, Reply, ReplyChannel, ReplyLogEntry, ReplyRule, ReplyStatus, Suggestion, Todo } from '../../src/model/types'
+import type { AppData, Bucket, NewTodo, Project, ReactionRequest, ReactionStatus, Reply, AirtableAction, ReplyChannel, ReplyLogEntry, ReplyRule, ReplyStatus, Suggestion, Todo } from '../../src/model/types'
 import { closing, mergeReply, stepReaction, type ReplyChange } from '../../src/data/replies'
 import { QUIET_KINDS, buildReplyRule, quietOn } from '../../src/data/replyRules'
 import { addDays, nextOccurrence } from '../../src/lib/dates'
@@ -306,6 +306,17 @@ export class TodoService {
     const r = await this.repo.getReply(uid, id)
     if (!r) throw notFound('Dit antwoord bestaat niet')
     return r
+  }
+
+  /** Stand van de actie op een kaart bijwerken (alleen de server, tijdens het uitvoeren). De stappen zelf blijven zoals ze zijn. */
+  async setReplyAction(uid: string, id: string, patch: Pick<AirtableAction, 'status' | 'error'> & { stepsDone?: number }): Promise<Reply> {
+    const r = await this.getReply(uid, id)
+    if (!r.action) throw badRequest('Op deze kaart staat geen actie.', 'no_action')
+    const stamp = this.stamp()
+    const action: AirtableAction = { ...r.action, ...patch, ...(patch.status === 'running' ? { startedAt: stamp } : { doneAt: stamp }) }
+    const next: Reply = { ...r, action }
+    await this.repo.saveReply(uid, next)
+    return next
   }
 
   /**

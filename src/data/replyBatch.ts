@@ -5,10 +5,10 @@ import { useSyncExternalStore } from 'react'
 import type { ReplyCompose } from '../model/types'
 import type { OutgoingFile } from '../mail/mail'
 import { store } from './store'
-import { approveReply, archiveMail, dismissReply, taskFromReply } from './sendReply'
+import { approveReply, archiveMail, dismissReply, runAction, taskFromReply } from './sendReply'
 
-/** send = versturen (mail ook doorsturen), dismiss = geen antwoord nodig (mail: archiveren), task = op je lijst, later = herinner me. */
-export type ReplyAction = 'send' | 'dismiss' | 'task' | 'later'
+/** send = versturen (mail ook doorsturen), dismiss = geen antwoord nodig (mail: archiveren), task = op je lijst, later = herinner me, action = de wijziging in Airtable die Claude voorstelde. */
+export type ReplyAction = 'send' | 'dismiss' | 'task' | 'later' | 'action'
 
 /** Wanneer "Herinner me" de kaart terugzet. Altijd om 9:00, op een werkdag. */
 export const LATER_CHOICES = [
@@ -48,6 +48,8 @@ interface BatchState {
   checks: Record<string, ReplyAction[]>
   /** Bij "Herinner me": wanneer (ontbreekt = DEFAULT_LATER). */
   later: Record<string, LaterKey>
+  /** Bij een actie: de vingerafdruk (actionKey) van wat Nino aanvinkte. Alleen precies die actie wordt uitgevoerd. */
+  actionKeys: Record<string, string>
   /** Aftellen loopt: over hoeveel seconden het gebeurt. */
   pending: { left: number; ids: string[] } | null
   /** Korte uitslag van de laatste keer. */
@@ -55,17 +57,19 @@ interface BatchState {
 }
 
 const KEY = 'todo-app:reply-checks'
+const ACTION_KEY = 'todo-app:reply-action-keys'
 
-function loadChecks(): BatchState['checks'] {
+function loadChecks<T = BatchState['checks']>(key = KEY): T {
   try {
-    const raw = JSON.parse(localStorage.getItem(KEY) ?? '{}') as unknown
-    return raw && typeof raw === 'object' ? (raw as BatchState['checks']) : {}
+    const raw = JSON.parse(localStorage.getItem(key) ?? '{}') as unknown
+    return (raw && typeof raw === 'object' ? raw : {}) as T
   } catch {
-    return {}
+    return {} as T
   }
 }
 
-let state: BatchState = { checks: typeof localStorage === 'undefined' ? {} : loadChecks(), later: {}, pending: null, done: null }
+const stored = typeof localStorage !== 'undefined'
+let state: BatchState = { checks: stored ? loadChecks() : {}, later: {}, actionKeys: stored ? loadChecks<Record<string, string>>(ACTION_KEY) : {}, pending: null, done: null }
 const listeners = new Set<() => void>()
 let timer: ReturnType<typeof setInterval> | null = null
 
@@ -74,6 +78,7 @@ let doneTimer: ReturnType<typeof setTimeout> | null = null
 function set(next: Partial<BatchState>) {
   state = { ...state, ...next }
   if (next.checks && typeof localStorage !== 'undefined') localStorage.setItem(KEY, JSON.stringify(state.checks))
+  if (next.actionKeys && typeof localStorage !== 'undefined') localStorage.setItem(ACTION_KEY, JSON.stringify(state.actionKeys))
   // De melding "Gedaan: …" verdwijnt na 8 seconden vanzelf, anders ligt hij over de kaarten.
   if ('done' in next) {
     if (doneTimer) clearTimeout(doneTimer)
@@ -106,9 +111,16 @@ export const isChecked = (id: string, a: ReplyAction) => !!state.checks[id]?.inc
 /** Deze drie sluiten elkaar uit: versturen, geen antwoord nodig, en herinner me (= nu nog niet). "Op je lijst" kan erbij. */
 const EXCLUSIVE: ReplyAction[] = ['send', 'dismiss', 'later']
 
-/** Vinkje aan of uit. */
-export function toggleCheck(id: string, a: ReplyAction): void {
+/** Vinkje aan of uit. Bij een actie hoort de vingerafdruk van wat er op dat moment op de kaart staat (`key`). */
+export function toggleCheck(id: string, a: ReplyAction, key?: string): void {
   const cur = state.checks[id] ?? []
+  if (a === 'action') {
+    const actionKeys = { ...state.actionKeys }
+    if (cur.includes(a) || !key) delete actionKeys[id]
+    else actionKeys[id] = key
+    if (!cur.includes(a) && !key) return
+    set({ actionKeys })
+  }
   let next = cur.includes(a) ? cur.filter((x) => x !== a) : [...cur.filter((x) => !(EXCLUSIVE.includes(a) && EXCLUSIVE.includes(x))), a]
   next = next.filter((x, i) => next.indexOf(x) === i)
   const checks = { ...state.checks }
@@ -128,8 +140,12 @@ export function pruneChecks(openIds: Set<string>): void {
   const stale = Object.keys(state.checks).filter((id) => !openIds.has(id))
   if (!stale.length || state.pending) return
   const checks = { ...state.checks }
-  stale.forEach((id) => delete checks[id])
-  set({ checks })
+  const actionKeys = { ...state.actionKeys }
+  stale.forEach((id) => {
+    delete checks[id]
+    delete actionKeys[id]
+  })
+  set({ checks, actionKeys })
 }
 
 export function startBatch(): void {
@@ -161,52 +177,84 @@ function stopTimer() {
   timer = null
 }
 
-/** Uitvoeren wat aangevinkt is, kaart voor kaart. Mislukt versturen, dan staat de kaart rood met de reden. */
+/**
+ * Uitvoeren wat aangevinkt is, kaart voor kaart. Mislukt versturen, dan staat de kaart rood met de reden.
+ * Een actie in Airtable gaat altijd eerst: lukt die niet, dan gaat de rest van die kaart (versturen, afhandelen,
+ * herinneren) niet door. Anders zegt het antwoord "gedaan" terwijl er niets veranderd is.
+ */
 export async function runBatch(ids: string[]): Promise<void> {
   const replies = store.getSnapshot().replies
-  const count = { sent: 0, fwd: 0, queued: 0, task: 0, archived: 0, dismissed: 0, later: 0 }
+  const count = { action: 0, sent: 0, fwd: 0, queued: 0, task: 0, archived: 0, dismissed: 0, later: 0 }
   const checks = { ...state.checks }
+  const actionKeys = { ...state.actionKeys }
   const jobs: Promise<void>[] = []
+  let actionFailed = 0
   for (const id of ids) {
     const actions = checks[id] ?? []
+    const key = actionKeys[id] ?? ''
     delete checks[id]
+    delete actionKeys[id]
     const r = replies.find((x) => x.id === id)
     if (!r || (r.status !== 'open' && r.status !== 'failed')) continue
     if (actions.includes('task')) {
       taskFromReply(r)
       count.task++
     }
+    // Wat er met de kaart zelf gebeurt. Bij een actie pas daarna, en alleen als die gelukt is.
+    let rest: () => Promise<void> | void = () => undefined
     if (actions.includes('send')) {
       const compose = r.channel === 'mail' ? (live.compose.get(id) ?? r.compose) : undefined
       const text = live.drafts.get(id) ?? r.draft
-      if (compose) store.updateReply(id, { compose })
+      const files = live.files.get(id)
       if (compose?.mode === 'fwd') count.fwd++
       else if (r.channel === 'teams' || r.channel === 'slack') count.queued++
       else count.sent++
-      jobs.push(approveReply(r, text, { compose, files: live.files.get(id) }).catch(() => undefined))
       live.files.delete(id)
+      rest = () => {
+        if (compose) store.updateReply(id, { compose })
+        return approveReply(r, text, { compose, files }).catch(() => undefined)
+      }
     } else if (actions.includes('dismiss')) {
       if (r.channel === 'mail') {
-        jobs.push(archiveMail(r).catch(() => undefined))
-        dismissReply(r, 'gearchiveerd zonder antwoord')
         count.archived++
+        rest = () => {
+          dismissReply(r, 'gearchiveerd zonder antwoord')
+          return archiveMail(r).catch(() => undefined)
+        }
       } else {
-        dismissReply(r, 'geen antwoord nodig')
         count.dismissed++
+        rest = () => dismissReply(r, 'geen antwoord nodig')
       }
     } else if (actions.includes('later')) {
-      store.updateReply(id, { snoozeUntil: laterAt(state.later[id] ?? DEFAULT_LATER).toISOString() })
+      const until = laterAt(state.later[id] ?? DEFAULT_LATER).toISOString()
       count.later++
+      rest = () => store.updateReply(id, { snoozeUntil: until })
     } else if (actions.includes('task')) {
-      dismissReply(r, 'taak gemaakt')
+      rest = () => dismissReply(r, 'taak gemaakt')
+    }
+    if (actions.includes('action')) {
+      count.action++
+      jobs.push(
+        runAction(r, key)
+          .catch(() => false)
+          .then((ok) => {
+            if (ok) return rest()
+            actionFailed++
+          }),
+      )
+    } else {
+      const job = rest()
+      if (job) jobs.push(job)
     }
   }
-  set({ checks, pending: null, done: summary(count) })
+  set({ checks, actionKeys, pending: null, done: summary(count) })
   await Promise.all(jobs)
+  if (actionFailed) set({ done: `Let op: ${actionFailed === 1 ? 'een actie in Airtable is' : `${actionFailed} acties in Airtable zijn`} niet gelukt. Op die kaart is verder niets verstuurd of afgehandeld; de reden staat erbij.` })
 }
 
-function summary(c: { sent: number; fwd: number; queued: number; task: number; archived: number; dismissed: number; later: number }): string {
+function summary(c: { action: number; sent: number; fwd: number; queued: number; task: number; archived: number; dismissed: number; later: number }): string {
   const parts: string[] = []
+  if (c.action) parts.push(`${c.action} ${c.action === 1 ? 'actie' : 'acties'} in Airtable`)
   if (c.sent) parts.push(`${c.sent} verstuurd`)
   if (c.queued) parts.push(`${c.queued} gaat via je laptop de deur uit`)
   if (c.fwd) parts.push(`${c.fwd} doorgestuurd`)
@@ -223,6 +271,6 @@ export function resetBatchForTests(): void {
   live.drafts.clear()
   live.compose.clear()
   live.files.clear()
-  set({ checks: {}, later: {}, pending: null, done: null })
+  set({ checks: {}, later: {}, actionKeys: {}, pending: null, done: null })
 }
 

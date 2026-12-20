@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
-import { ArrowLeft, BellRing, Check, ChevronRight, ExternalLink, Inbox, RotateCcw, SlidersHorizontal } from 'lucide-react'
+import { ArrowLeft, BellRing, Check, ChevronRight, ExternalLink, Inbox, RotateCcw, SlidersHorizontal, Sparkle } from 'lucide-react'
 import type { Reply, ReplyChannel } from '../model/types'
 import { store, useAppData } from '../data/store'
-import { CHANNELS, CHANNEL_NAME, GROUPS, groupOf, recentlyClosed, snoozedReplies, visibleReplies } from '../data/replies'
+import { CHANNELS, CHANNEL_NAME, GROUPS, actionKey, canOrder, canRunAction, groupOf, orderPending, recentlyClosed, snoozedReplies, visibleReplies } from '../data/replies'
 import { dismissReply, reopenReply, restoreQuiet } from '../data/sendReply'
 import { proposals } from '../data/replyRules'
 import { DEFAULT_LATER, LATER_CHOICES, laterAt, liveCard, pruneChecks, setLater, startBatch, toggleCheck, undoBatch, useReplyBatch, type LaterKey, type ReplyAction } from '../data/replyBatch'
 import { TestChips, ZaakBlock, ZaakTeaser } from './replies/Zaak'
+import { ActionBlock, OrderField } from './replies/Action'
 import { MailOptionsFoot, MailOptionsHead, useMailCompose } from './replies/MailOptions'
 import { isInternal } from '../lib/sources'
 import { Link, useParams } from 'react-router-dom'
@@ -251,6 +252,8 @@ function ReplyCard({ reply, projectName, checks, busy }: { reply: Reply; project
   const [threadOpen, setThreadOpen] = useState(false)
   // Net een emoji gezet: vragen of het gesprek daarmee klaar is.
   const [reacted, setReacted] = useState<string | null>(null)
+  // Het veld "Opdracht aan Claude" staat dicht tot Nino erom vraagt.
+  const [orderOpen, setOrderOpen] = useState(false)
   const box = useRef<HTMLTextAreaElement>(null)
   const locked = reply.status === 'approved' || reply.status === 'sending' || reply.status === 'sent'
   // Teams en Slack gaan via het verzendscript; dat heeft de link naar het juiste gesprek nodig.
@@ -272,6 +275,15 @@ function ReplyCard({ reply, projectName, checks, busy }: { reply: Reply; project
   useEffect(() => {
     if (sendChecked && !canSend && !busy) toggleCheck(reply.id, 'send')
   }, [sendChecked, canSend, busy, reply.id])
+  // De actie in Airtable: het vinkje hoort bij precies het voorstel dat er stond toen Nino hem zette. Is het voorstel
+  // vervangen, al uitgevoerd of vroeg hij om iets anders, dan gaat het vinkje eraf.
+  const batchState = useReplyBatch()
+  const runnable = editable && canRunAction(reply)
+  const actionChecked = checks.includes('action')
+  const actionStale = actionChecked && (!runnable || !reply.action || batchState.actionKeys[reply.id] !== actionKey(reply.action))
+  useEffect(() => {
+    if (actionStale && !busy) toggleCheck(reply.id, 'action')
+  }, [actionStale, busy, reply.id])
   // Mail leest van boven naar beneden: de nieuwste mail eerst. Een chat blijft in de volgorde van het gesprek.
   const ordered = isMail ? [...reply.messages].reverse() : reply.messages
   const messages = showAll ? ordered : isMail ? ordered.slice(0, 3) : ordered.slice(-3)
@@ -383,6 +395,7 @@ function ReplyCard({ reply, projectName, checks, busy }: { reply: Reply; project
 
       {reply.reason && <p className="reply__reason">{reply.reason}</p>}
       <TestChips tests={reply.tests} />
+      <ActionBlock reply={reply} editable={editable} busy={busy} onOther={() => setOrderOpen(true)} />
 
       {!isMail && (
         <>
@@ -392,6 +405,13 @@ function ReplyCard({ reply, projectName, checks, busy }: { reply: Reply; project
       )}
 
       {compose}
+
+      {editable && orderOpen && !orderPending(reply) && <OrderField reply={reply} busy={busy} onClose={() => setOrderOpen(false)} />}
+      {editable && !orderOpen && !reply.action && !reply.order && canOrder(reply) && (
+        <button className="linkbtn reply-order__open" disabled={busy} onClick={() => setOrderOpen(true)}>
+          <Sparkle size={13} aria-hidden="true" /> Opdracht aan Claude
+        </button>
+      )}
 
       {reacted && editable && (
         <div className="reply__askdone" role="status">
@@ -418,6 +438,7 @@ function ReplyCard({ reply, projectName, checks, busy }: { reply: Reply; project
         {editable ? (
           <fieldset className="reply__choices" disabled={busy}>
             <legend className="reply__choiceslegend">Wat moet er gebeuren?</legend>
+            {runnable && reply.action && <Choice id={reply.id} action="action" claude actionKey={actionKey(reply.action)} on={actionChecked} label={reply.action.status === 'failed' ? `Opnieuw: ${reply.action.label}` : reply.action.label} />}
             <Choice id={reply.id} action="send" on={checks.includes('send')} disabled={!canSend} label={sendLabel} />
             <Choice id={reply.id} action="dismiss" on={checks.includes('dismiss')} label={isMail ? 'Archiveren zonder antwoord' : 'Geen antwoord nodig'} />
             <Choice id={reply.id} action="task" on={checks.includes('task')} label={`Op je lijst: ${reply.task?.trim() || `Antwoorden: ${reply.title}`}`} />
@@ -481,10 +502,10 @@ function LaterChoice({ id, on }: { id: string; on: boolean }) {
 }
 
 /** Eén vinkje op een kaart. */
-function Choice({ id, action, on, label, disabled }: { id: string; action: ReplyAction; on: boolean; label: string; disabled?: boolean }) {
+function Choice({ id, action, on, label, disabled, claude, actionKey: key }: { id: string; action: ReplyAction; on: boolean; label: string; disabled?: boolean; claude?: boolean; actionKey?: string }) {
   return (
-    <label className={`choice${on ? ' is-on' : ''}${disabled ? ' is-off' : ''}`}>
-      <input type="checkbox" checked={on} disabled={disabled} onChange={() => toggleCheck(id, action)} />
+    <label className={`choice${on ? ' is-on' : ''}${disabled ? ' is-off' : ''}${claude ? ' is-claude' : ''}`}>
+      <input type="checkbox" checked={on} disabled={disabled} onChange={() => toggleCheck(id, action, key)} />
       <span>{label}</span>
     </label>
   )

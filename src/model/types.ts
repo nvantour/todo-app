@@ -259,6 +259,10 @@ export interface Reply {
   followUp?: boolean
   /** Het concept zoals Claude het schreef, voor de meting en om van je aanpassingen te leren. */
   claudeDraft?: string
+  /** Een wijziging in Airtable die Claude voorstelt. Alleen het vinkje in de app voert hem uit. `null` = weggehaald. */
+  action?: AirtableAction | null
+  /** "Opdracht aan Claude": wat Nino in de app typte. Claude maakt er een voorstel (`action`) van. `null` = ingetrokken. */
+  order?: ReplyOrder | null
 }
 
 /** Soort mail die de scan stil mag archiveren, als Nino dat per soort aanzet. */
@@ -303,6 +307,50 @@ export interface ReplyLogEntry {
   /** Concept van Claude en wat er echt uitging (ingekort), om van te leren. */
   claudeDraft?: string
   sent: string
+}
+
+/** Eén wijziging in Airtable: één veld van één record. */
+export interface AirtableStep {
+  baseId: string
+  tableId: string
+  recordId: string
+  /** Hoe Nino het record kent, bijv. "ID87" of "Idee: ID87 | Switch position". */
+  record: string
+  /** Naam van het veld in Airtable, bijv. "Status". */
+  field: string
+  /** Wat er nu hoort te staan. Staat er iets anders, dan gaat de hele actie niet door. */
+  from: string
+  /** Wat er moet komen te staan. Nooit leeg: een veld leegmaken kan hier niet. */
+  to: string
+}
+
+/** proposed = wacht op het vinkje · running = bezig · done = uitgevoerd en nagelezen · failed = niet (helemaal) gelukt, zie error */
+export type AirtableActionStatus = 'proposed' | 'running' | 'done' | 'failed'
+
+export interface AirtableAction {
+  /** Tekst van het vinkje, bijv. "Terugzetten naar Test ideas". */
+  label: string
+  /** De wijzigingen, in deze volgorde (1-4). */
+  steps: AirtableStep[]
+  /** Waar Nino op moet letten, bijv. een automation die afgaat. */
+  letOp?: string
+  status: AirtableActionStatus
+  error?: string | null
+  /** Hoeveel stappen er gelukt zijn (bij failed kan dat minder zijn dan alle). */
+  stepsDone?: number
+  /** Wanneer het uitvoeren begon (ISO); een actie die langer dan 2 minuten 'running' is, mag opnieuw. */
+  startedAt?: string
+  doneAt?: string | null
+}
+
+export interface ReplyOrder {
+  text: string
+  /** Wanneer Nino hem gaf (ISO). */
+  at: string
+  /** Wanneer Claude hem oppakte (ISO). Ontbreekt = wacht nog op Claude. */
+  answeredAt?: string
+  /** Claude kon er geen actie van maken: waarom, en wat dan wel. */
+  note?: string
 }
 
 export interface ReplyZaak {

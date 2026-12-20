@@ -72,6 +72,25 @@ Dat gebeurt vanzelf door de geplande taak **`antwoorden-concepten`** in de Claud
 
 Sinds 2026-11-26 zoekt dezelfde taak eerst zelf naar nieuwe gesprekken in **Slack, Teams en Airtable** (skill `/chats-ophalen`, onderdeel "Uurronde"). Reden: de scan ziet Teams en Slack alleen als ze een meldingsmail sturen (alleen als Nino een tijd inactief was, in de praktijk een paar per twee weken), en Airtable-meldingen (`noreply@airtable.com`) vallen in de scan af als automatische mail. Teams loopt via de ingebouwde browser waar Nino is ingelogd; de taak opent geen chats, zodat niets ongemerkt op gelezen komt. Bij Airtable beslist de taak aan de manier van taggen en de vraag zelf of er iets van Nino nodig is (`CC: @Nino` = nee).
 
+## Actie in Airtable en opdracht aan Claude (sinds 2026-12-20)
+
+Sommige vragen zijn geen antwoord maar een wijziging: "kan ID91 terug naar Test ideas?". Daarvoor heeft een kaart een **actie** (`action`) en een **opdracht** (`order`).
+
+- **Actie** = een voorstel van Claude: 1 tot 4 stappen, elk één veld van één record van een waarde naar een andere (`{baseId, tableId, recordId, record, field, from, to}`), met een `label` voor het vinkje en een `letOp`. De kaart toont de stappen in een oranje blok (`src/views/replies/Action.tsx`) en een oranje vinkje met het label. Nino vinkt aan en klikt op *Verwerk vinkjes*.
+- **Uitvoeren doet de server** (`POST /api/replies/:id/action`, alleen met het ID-token van de app; `runAirtableAction` in `functions/src/airtable.ts`):
+  1. Mantel (`READONLY_BASES`) wordt geweigerd, al bij het opslaan van het voorstel.
+  2. Eerst alles controleren zonder te schrijven: het veld bestaat, is een keuzeveld, tekstregel of datum, de nieuwe keuze bestaat, en het record staat nog op `from`. Staat het al op `to`, dan telt de stap als gedaan.
+  3. Pas daarna per stap schrijven (één veld, zonder `typecast`) en het antwoord van Airtable nalezen.
+  4. Gaat er iets mis, dan stopt hij en zegt de kaart wat er wél en niet is gewijzigd (`action.error`, `stepsDone`).
+- **Wat Nino aanvinkte is wat er gebeurt**: bij het vinkje bewaart de app een vingerafdruk van de stappen (`actionKey`). De server voert alleen uit als het voorstel nog precies zo is; verandert Claude het intussen, dan vervalt het vinkje.
+- **Volgorde**: de actie gaat voor versturen, afhandelen en herinneren. Mislukt de actie, dan gebeurt de rest van die kaart niet (het antwoord "Done, moved it back" gaat dus niet weg).
+- **Statussen van een actie**: `proposed` → `running` → `done` | `failed`. Na `failed` staat het vinkje er weer als "Opnieuw: …". Een uitgevoerde actie blijft op de kaart staan ("Gedaan en nagelezen in Airtable").
+- **Opdracht** (uitwijk): de link *Andere opdracht* (bij een voorstel) of *Opdracht aan Claude* (zonder voorstel, alleen op Airtable-kaarten en kaarten met tests) opent een veld. Wat Nino daar typt staat op de kaart als `order: {text, at}` en wacht op Claude. Zolang een opdracht openstaat kan de actie niet worden aangevinkt.
+- **Claude pakt een opdracht op** in de uurronde of bij `/chats-ophalen` (`list_replies` geeft `openOrder`) en antwoordt op dezelfde kaart met een `action` of met `orderNote` (waarom het hier niet kan). Daarmee krijgt de opdracht `answeredAt`. Intrekken kan tot die tijd.
+- **Wat niet kan**: een record aanmaken of verwijderen, een veld leegmaken, gekoppelde records, meerkeuze, getallen, formules, meer dan 4 stappen. Dat vraagt Nino in Claude zelf.
+- **Servertoken**: `AIRTABLE_API_TOKEN` heeft hiervoor `data.records:read`, `data.records:write` en `schema.bases:read` nodig, naast `data.recordComments:write` voor reacties.
+- **Testmodus**: zonder server doet de app alsof de actie lukt; voorbeeldkaart `r-airtable-actie` in `src/data/seed.ts`.
+
 ## Flow met Claude
 
 1. Nino typt `/chats-ophalen` in Claude (skill in de werkmap: `.claude/skills/chats-ophalen/`).
@@ -83,7 +102,7 @@ Sinds 2026-11-26 zoekt dezelfde taak eerst zelf naar nieuwe gesprekken in **Slac
    - **airtable**: zelfde endpoint → de server plaatst een reactie op het record (`target.baseId/tableId/recordId`, `parentCommentId` voor een antwoord in de draad) met `AIRTABLE_API_TOKEN` (scope `data.recordComments:write`).
    - **teams / slack**: status `approved`; de wachter op de laptop (`claude-sender/`) start `claude -p`, die met MCP `list_send_queue` de wachtrij ophaalt, precies `draft` verstuurt (Slack via de Slack-koppeling, Teams in Nino's eigen Chrome) en met `report_reply_result` `sending` → `sent`/`failed` meldt. (Het oude verzendscript op de Mac mini, `reply-sender/`, doet hetzelfde via REST maar draait nu niet.)
 
-**Claude keurt nooit goed.** Claude kan alleen kaarten als `open` aanleveren; goedkeuren kan alleen de app (Firestore-schrijfactie van de ingelogde gebruiker), en `/send` weigert elk token dat geen ID-token is. Claude verstuurt alleen wat Nino met het vinkje goedkeurde (Teams/Slack, via de wachter), precies zoals hij het goedkeurde.
+**Claude keurt nooit goed.** Dat geldt ook voor een actie in Airtable: Claude stelt voor, alleen de app laat uitvoeren. Claude kan alleen kaarten als `open` aanleveren; goedkeuren kan alleen de app (Firestore-schrijfactie van de ingelogde gebruiker), en `/send` weigert elk token dat geen ID-token is. Claude verstuurt alleen wat Nino met het vinkje goedkeurde (Teams/Slack, via de wachter), precies zoals hij het goedkeurde.
 
 ## Regels en stijl (sinds 2026-12-20, mailronde fase 3)
 
@@ -114,6 +133,7 @@ Een nieuwe ronde van Claude of van de scan (`mergeReply` in `src/data/replies.ts
 | GET | `/api/replies?status=approved&channel=teams,slack` | token of app | wachtrij voor het script |
 | POST | `/api/replies/:id/result` | token | `{status: 'sending'|'sent'|'failed', error?}`; alleen approved→sending→sent/failed |
 | POST | `/api/replies/:id/send` | alleen app (ID-token) | `{text}` → Google Chat versturen |
+| POST | `/api/replies/:id/action` | alleen app (ID-token) | `{key}` = vingerafdruk van het aangevinkte voorstel → voert de actie uit in Airtable; `{done, stepsDone, error?}`. 409 `action_changed` als het voorstel veranderd is, 400 `order_pending` als er een opdracht openstaat |
 | POST | `/api/replies/:id/react` | alleen app (ID-token) | `{messageId, emoji}` → emoji op een Google Chat-bericht |
 | GET | `/api/reactions?status=queued&channel=teams,slack` | token of app | emoji-wachtrij voor het script: `{reactions: [{replyId, channel, title, url, target, reaction}]}` |
 | POST | `/api/replies/:id/reactions/:rid/result` | token | `{status: 'sending'|'sent'|'failed', error?}`; alleen queued→sending→sent/failed |

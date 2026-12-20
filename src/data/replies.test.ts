@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Reply, ReplyMessage } from '../model/types'
-import { addMine, answeredByMe, buildReaction, canReact, enqueue, groupOf, mergeMessages, mergeReply, normalizeReply, recentlyClosed, shownReactions, snoozedReplies, stepReaction, visibleReplies, waitingReplies, type IncomingReply } from './replies'
+import { actionKey, canOrder, canRunAction, mergeAction, orderPending, addMine, answeredByMe, buildReaction, canReact, enqueue, groupOf, mergeMessages, mergeReply, normalizeReply, recentlyClosed, shownReactions, snoozedReplies, stepReaction, visibleReplies, waitingReplies, type IncomingReply } from './replies'
 
 const msg = (over: Partial<ReplyMessage> = {}): ReplyMessage => ({ author: 'Mark', text: 'Staat ID66 al live?', at: '2026-11-23T09:01:00Z', ...over })
 const card = (over: Partial<Reply> = {}): Reply => ({ ...normalizeReply('r1', { channel: 'gchat', target: { space: 'spaces/A' }, messages: [msg({ id: 'spaces/A/messages/m1' })] }), ...over })
@@ -164,5 +164,65 @@ describe('zaken, opvolgen en herinner me (fase 2)', () => {
     const later = mergeReply(first, input({ draft: '' }), '2026-12-20T10:00:00Z', () => 'x').reply
     expect(later.zaak).toEqual(zaak)
     expect(later.tests?.[0].id).toBe('ID66')
+  })
+})
+
+describe('actie in Airtable en opdracht aan Claude', () => {
+  const step = (to = 'On hold') => ({ baseId: 'appA', tableId: 'tblA', recordId: 'recA', record: 'ID87', field: 'Status', from: 'Development', to })
+  const act = (to?: string) => ({ label: 'Terugzetten', steps: [step(to)] })
+  const base = (over: Partial<Reply> = {}): Reply => ({ ...normalizeReply('r1', { channel: 'airtable', status: 'open' }), ...over })
+  const T = '2026-12-20T12:00:00Z'
+
+  it('een nieuw voorstel wacht op het vinkje; hetzelfde voorstel opnieuw verandert niets', () => {
+    const first = mergeAction(base(), { action: act() }, T)
+    expect(first.action).toMatchObject({ status: 'proposed', label: 'Terugzetten' })
+    const failed = base({ action: { ...act(), status: 'failed', error: 'Mislukt' } })
+    expect(mergeAction(failed, { action: act() }, T)).toEqual({})
+    expect(mergeAction(failed, { action: act('Archived') }, T).action).toMatchObject({ status: 'proposed', steps: [step('Archived')] })
+  })
+
+  it('een ronde zonder actie laat het voorstel staan; een uitgevoerde actie wordt niet vervangen', () => {
+    const done = base({ action: { ...act(), status: 'done', error: null } })
+    expect(mergeAction(done, {}, T)).toEqual({})
+    expect(mergeAction(done, { action: act('Archived') }, T)).toEqual({})
+  })
+
+  it('een open opdracht wordt beantwoord door een actie of een uitleg', () => {
+    const asked = base({ action: { ...act(), status: 'done', error: null }, order: { text: 'Zet op Archived', at: '2026-12-20T11:00:00Z' } })
+    expect(orderPending(asked)).toBe(true)
+    expect(canRunAction(asked)).toBe(false)
+    const answered = mergeAction(asked, { action: act('Archived') }, T)
+    expect(answered.order).toEqual({ text: 'Zet op Archived', at: '2026-12-20T11:00:00Z', answeredAt: T })
+    expect(answered.action).toMatchObject({ status: 'proposed', steps: [step('Archived')] })
+    const note = mergeAction(asked, { orderNote: 'Kan hier niet.' }, T)
+    expect(note.order).toMatchObject({ answeredAt: T, note: 'Kan hier niet.' })
+    expect(note.action).toBeNull()
+    // een gewone ronde (zonder actie of uitleg) laat de opdracht open staan
+    expect(mergeAction(asked, {}, T)).toEqual({})
+  })
+
+  it('de vingerafdruk verandert bij elke andere stap, niet bij een ander label', () => {
+    expect(actionKey(act())).toBe(actionKey({ steps: [step()] }))
+    expect(actionKey(act())).not.toBe(actionKey(act('Archived')))
+    expect(actionKey({ steps: [step(), step('Archived')] })).not.toBe(actionKey({ steps: [step('Archived'), step()] }))
+  })
+
+  it('een nieuw bericht na afhandelen begint schoon: oude actie en opdracht vervallen', () => {
+    const inc: IncomingReply = { channel: 'airtable', externalId: 'x', title: 'ID87', who: 'Yuran', target: {}, messages: [{ author: 'Yuran', text: 'Kan het terug?', at: '2026-12-20T09:00:00Z' }], draft: 'Ja', action: act() }
+    const made = mergeReply(undefined, inc, '2026-12-20T09:05:00Z', () => 'r1').reply
+    expect(made.action?.status).toBe('proposed')
+    const closed: Reply = { ...made, status: 'dismissed', action: { ...act(), status: 'done', error: null }, order: { text: 'x', at: T, answeredAt: T }, updatedAt: '2026-12-20T10:00:00Z' }
+    const { action: _a, ...plain } = inc
+    void _a
+    const again = mergeReply(closed, { ...plain, messages: [...inc.messages, { author: 'Yuran', text: 'Toch niet', at: '2026-12-20T11:00:00Z' }] }, '2026-12-20T11:05:00Z', () => 'x')
+    expect(again.change).toBe('reopened')
+    expect(again.reply.action).toBeUndefined()
+    expect(again.reply.order).toBeUndefined()
+  })
+
+  it('een opdracht geven kan op Airtable-kaarten en op gesprekken over tests', () => {
+    expect(canOrder({ channel: 'airtable' })).toBe(true)
+    expect(canOrder({ channel: 'teams', tests: [{ id: 'ID66', status: 'Live' }] })).toBe(true)
+    expect(canOrder({ channel: 'mail' })).toBe(false)
   })
 })

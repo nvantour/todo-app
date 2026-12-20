@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Reply } from '../model/types'
 import { normalizeReply } from './replies'
 
-const h = vi.hoisted(() => ({ calls: [] as string[], replies: [] as Reply[] }))
+const h = vi.hoisted(() => ({ calls: [] as string[], replies: [] as Reply[], actionOk: true }))
 
 vi.mock('./store', () => ({
   store: { getSnapshot: () => ({ replies: h.replies }), updateReply: (id: string, p: object) => h.calls.push(`update:${id}:${JSON.stringify(p)}`) },
@@ -16,6 +16,10 @@ vi.mock('./sendReply', () => ({
   },
   dismissReply: (r: Reply, note: string) => h.calls.push(`dismiss:${r.id}:${note}`),
   taskFromReply: (r: Reply) => h.calls.push(`task:${r.id}`),
+  runAction: async (r: Reply, key: string) => {
+    h.calls.push(`action:${r.id}:${key}`)
+    return h.actionOk
+  },
 }))
 
 const { isChecked, laterAt, liveCard, resetBatchForTests, runBatch, setLater, startBatch, toggleCheck, undoBatch, useReplyBatch } = await import('./replyBatch')
@@ -26,6 +30,7 @@ const card = (id: string, over: Partial<Reply> = {}) => normalizeReply(id, { cha
 beforeEach(() => {
   resetBatchForTests()
   h.calls.length = 0
+  h.actionOk = true
   h.replies = [card('m1'), card('m2'), card('c1', { channel: 'teams' }), card('t1'), card('gone', { status: 'sent' })]
 })
 afterEach(() => vi.useRealTimers())
@@ -95,5 +100,45 @@ describe('herinner me', () => {
     await runBatch(['m1'])
     expect(h.calls.find((c) => c.startsWith('update:m1:'))).toMatch(/snoozeUntil/)
     expect(h.calls.some((c) => c.startsWith('send:m1') || c.startsWith('dismiss:m1'))).toBe(false)
+  })
+})
+
+describe('actie in Airtable', () => {
+  const air = () => card('a1', { channel: 'airtable', target: { baseId: 'appA', tableId: 'tblA', recordId: 'recA' } })
+
+  it('gaat eerst; daarna pas versturen, met de vingerafdruk van wat was aangevinkt', async () => {
+    h.replies = [air()]
+    toggleCheck('a1', 'action', 'KEY-1')
+    toggleCheck('a1', 'send')
+    await runBatch(['a1'])
+    expect(h.calls).toEqual(['action:a1:KEY-1', 'send:a1:Hoi!:-'])
+  })
+
+  it('mislukt de actie, dan wordt er niets verstuurd of afgehandeld', async () => {
+    h.replies = [air(), card('m1')]
+    h.actionOk = false
+    toggleCheck('a1', 'action', 'KEY-1')
+    toggleCheck('a1', 'send')
+    toggleCheck('m1', 'send')
+    await runBatch(['a1', 'm1'])
+    expect(h.calls.filter((c) => c.startsWith('send:'))).toEqual(['send:m1:Hoi!:-'])
+    expect(h.calls).toContain('action:a1:KEY-1')
+  })
+
+  it('zonder vingerafdruk gaat het vinkje niet aan; uitzetten ruimt hem op', () => {
+    toggleCheck('a1', 'action')
+    expect(isChecked('a1', 'action')).toBe(false)
+    toggleCheck('a1', 'action', 'KEY-1')
+    expect(isChecked('a1', 'action')).toBe(true)
+    toggleCheck('a1', 'action')
+    expect(isChecked('a1', 'action')).toBe(false)
+  })
+
+  it('kan samen met "geen antwoord nodig": eerst de actie, dan de kaart weg', async () => {
+    h.replies = [air()]
+    toggleCheck('a1', 'action', 'KEY-1')
+    toggleCheck('a1', 'dismiss')
+    await runBatch(['a1'])
+    expect(h.calls).toEqual(['action:a1:KEY-1', 'dismiss:a1:geen antwoord nodig'])
   })
 })

@@ -236,6 +236,32 @@ function seedReplies(stamp: string): Reply[] {
       task: 'QA van ID87 inplannen',
     },
     {
+      // Vraag in Airtable die om een wijziging vraagt: Claude stelt de actie voor, Nino vinkt hem aan.
+      ...base,
+      id: 'r-airtable-actie',
+      channel: 'airtable',
+      title: 'ID91 | HV | Choose a fare | Show included baggage per fare',
+      who: 'Yuran van den Bosch (Transavia)',
+      url: 'https://airtable.com/appVOORBEELD/tblVOORBEELD/recVOORBEELD2',
+      target: { baseId: 'appVOORBEELD', tableId: 'tblVOORBEELD', recordId: 'recVOORBEELD2', parentCommentId: 'comVOORBEELD2' },
+      externalId: 'airtable:recVOORBEELD2:comVOORBEELD2',
+      messages: [{ author: 'Yuran van den Bosch', text: '@Nino van Tour we cannot build this before the fare page release. Can you move it back to Test ideas?', at: '2026-11-26T13:20:00Z' }],
+      draft: "Done, moved it back to Test ideas. We'll pick it up again after the release.",
+      reason: 'Yuran vraagt of ID91 terug kan naar Test ideas: bouwen kan pas na de release van de fare-pagina.',
+      group: 'checken',
+      tests: [{ id: 'ID91', status: 'Development', url: 'https://airtable.com/appVOORBEELD/tblVOORBEELD/recVOORBEELD2' }],
+      action: {
+        label: 'Terugzetten naar Test ideas',
+        steps: [
+          { baseId: 'appVOORBEELDVOORBE', tableId: 'tblVOORBEELDVOORBE', recordId: 'recVOORBEELDVOORBE', record: 'ID91', field: 'Status', from: 'Development', to: 'On hold' },
+          { baseId: 'appVOORBEELDVOORBE', tableId: 'tblVOORBEELDIDEEEN', recordId: 'recVOORBEELDIDEE01', record: 'Idee ID91', field: 'Status', from: 'In experiment flow', to: 'A/B test backlog' },
+        ],
+        letOp: 'Het experiment gaat op On hold; het idee komt terug in de backlog.',
+        status: 'proposed',
+        error: null,
+      },
+    },
+    {
       ...base,
       id: 'r-teams-lang',
       channel: 'teams',

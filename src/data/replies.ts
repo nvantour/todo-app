@@ -1,4 +1,4 @@
-import type { AppData, ReactionRequest, Reply, ReplyChannel, ReplyGroup, ReplyMessage, ReplyReaction, ReplyStatus, ReplyTarget, ReplyTest, ReplyZaak } from '../model/types'
+import type { AppData, ReactionRequest, Reply, AirtableAction, AirtableStep, ReplyChannel, ReplyGroup, ReplyMessage, ReplyOrder, ReplyReaction, ReplyStatus, ReplyTarget, ReplyTest, ReplyZaak } from '../model/types'
 
 /** Wat Claude (met concept) of de scan op de server (zonder concept: `draft` leeg) aanlevert voor één gesprek. */
 export interface IncomingReply {
@@ -22,6 +22,10 @@ export interface IncomingReply {
   tests?: ReplyTest[]
   /** Opvolgen (scan): het laatste bericht is van Nino zelf; dat telt hier niet als "al beantwoord". */
   followUp?: boolean
+  /** Voorstel voor een wijziging in Airtable (Claude). Ontbreekt = wat er al stond. */
+  action?: Pick<AirtableAction, 'label' | 'steps' | 'letOp'>
+  /** Antwoord op een opdracht van Nino waar Claude geen actie van kon maken: waarom niet, en wat dan wel. */
+  orderNote?: string
 }
 
 /** Groepen op de tab, in volgorde, met de uitleg eronder. */
@@ -185,7 +189,7 @@ export function mergeReply(existing: Reply | undefined, input: IncomingReply, st
     if (answered) return { change: 'skipped', reply: { ...base, id: '', projectId: input.projectId ?? null, draft: input.draft, draftEdited: false, status: 'dismissed', error: null, approvedAt: null, sentAt: null, createdAt: stamp, updatedAt: stamp } }
     return {
       change: 'created',
-      reply: { ...base, id: newId(), projectId: input.projectId ?? null, draft: input.draft, draftEdited: false, ...claudeDraftOf(input.draft), status: 'open', error: null, approvedAt: null, sentAt: null, createdAt: stamp, updatedAt: stamp },
+      reply: { ...base, ...(input.action ? { action: proposed(input.action) } : {}), id: newId(), projectId: input.projectId ?? null, draft: input.draft, draftEdited: false, ...claudeDraftOf(input.draft), status: 'open', error: null, approvedAt: null, sentAt: null, createdAt: stamp, updatedAt: stamp },
     }
   }
   if (existing.status === 'approved' || existing.status === 'sending') return { reply: existing, change: 'skipped' }
@@ -210,18 +214,72 @@ export function mergeReply(existing: Reply | undefined, input: IncomingReply, st
     delete rest.snoozeUntil
     if (!waiting) delete rest.followUp
     delete rest.claudeDraft
-    return { change: 'reopened', reply: { ...rest, ...base, projectId: input.projectId ?? existing.projectId, draft: input.draft, draftEdited: false, ...claudeDraftOf(input.draft), status: 'open', error: null, approvedAt: null, updatedAt: stamp } }
+    // Een nieuwe ronde in het gesprek: de oude actie en opdracht horen bij de vorige vraag.
+    delete rest.action
+    delete rest.order
+    return { change: 'reopened', reply: { ...rest, ...base, ...(input.action ? { action: proposed(input.action) } : {}), projectId: input.projectId ?? existing.projectId, draft: input.draft, draftEdited: false, ...claudeDraftOf(input.draft), status: 'open', error: null, approvedAt: null, updatedAt: stamp } }
   }
   // open of failed
   const draft = existing.draftEdited || !input.draft ? existing.draft : input.draft
   const fromClaude = !existing.draftEdited && !!input.draft
-  const updated: Reply = { ...existing, ...base, projectId: input.projectId ?? existing.projectId, draft, ...(fromClaude ? claudeDraftOf(input.draft) : {}), updatedAt: stamp }
+  const updated: Reply = { ...existing, ...base, ...mergeAction(existing, input, stamp), projectId: input.projectId ?? existing.projectId, draft, ...(fromClaude ? claudeDraftOf(input.draft) : {}), updatedAt: stamp }
   if (!waiting) delete updated.followUp
   // Weggezet met "Herinner me", maar er kwam intussen een nieuw bericht van een ander: dan meteen terug.
   const lastOld = existing.messages.at(-1)
   const lastNew = base.messages.at(-1)
   if (updated.snoozeUntil && lastNew && !lastNew.mine && (!lastOld || !sameMessage(lastOld, lastNew))) delete updated.snoozeUntil
   return { change: 'updated', reply: updated }
+}
+
+// --- Actie in Airtable ---
+
+/** Bases waar nooit iets in gewijzigd wordt: Mantel beheert zijn Airtable zelf. */
+export const READONLY_BASES: Record<string, string> = { appNPjTIzRiMUhZ0M: 'Mantel' }
+
+/** Een nieuw voorstel van Claude: wacht op het vinkje. */
+const proposed = (a: Pick<AirtableAction, 'label' | 'steps' | 'letOp'>): AirtableAction => ({ label: a.label, steps: a.steps, ...(a.letOp ? { letOp: a.letOp } : {}), status: 'proposed', error: null })
+
+const stepKey = (s: AirtableStep) => [s.baseId, s.tableId, s.recordId, s.field, s.from, s.to].join('|')
+
+/**
+ * Vingerafdruk van wat een actie doet. Het vinkje onthoudt hem; de server voert alleen uit als de actie op de kaart
+ * nog dezelfde is. Zo kan een nieuwe ronde van Claude nooit iets laten uitvoeren dat Nino niet gezien heeft.
+ */
+export const actionKey = (a: Pick<AirtableAction, 'steps'>): string => a.steps.map(stepKey).join(' // ')
+
+/** Nino gaf een opdracht en Claude heeft er nog niets mee gedaan. */
+export const orderPending = (r: Pick<Reply, 'order'>): boolean => !!r.order && !r.order.answeredAt
+
+/** Kaarten waar Nino een opdracht aan Claude kan geven: Airtable, en gesprekken over tests die Claude in Airtable vond. */
+export const canOrder = (r: Pick<Reply, 'channel' | 'tests' | 'action'>): boolean => r.channel === 'airtable' || !!r.tests?.length || !!r.action
+
+/** Kan het vinkje voor de actie aan? Alleen een voorstel (of een mislukte poging) zonder openstaande opdracht. */
+export const canRunAction = (r: Pick<Reply, 'action' | 'order'>): boolean => !!r.action && (r.action.status === 'proposed' || r.action.status === 'failed') && !orderPending(r)
+
+/**
+ * Actie en opdracht van een open kaart na een nieuwe ronde van Claude.
+ * - Geeft Claude geen actie mee, dan blijft staan wat er stond.
+ * - Een actie die bezig of klaar is blijft staan, behalve als Nino daarna om iets anders vroeg.
+ * - Dezelfde actie opnieuw aanleveren verandert niets (een mislukte poging blijft zichtbaar).
+ * - Een openstaande opdracht is beantwoord zodra Claude een actie of een uitleg (`orderNote`) meegeeft.
+ *   Alleen een uitleg: dan vervalt ook het oude voorstel, want Nino vroeg om iets anders.
+ */
+export function mergeAction(existing: Reply, input: Pick<IncomingReply, 'action' | 'orderNote'>, stamp: string): Pick<Reply, 'action' | 'order'> {
+  const out: Pick<Reply, 'action' | 'order'> = {}
+  const asked = orderPending(existing)
+  const note = input.orderNote?.trim()
+  if (asked && (input.action || note)) {
+    const order: ReplyOrder = { ...(existing.order as ReplyOrder), answeredAt: stamp }
+    if (note && !input.action) order.note = note
+    out.order = order
+  }
+  const old = existing.action ?? null
+  if (input.action) {
+    const busy = old && (old.status === 'running' || old.status === 'done')
+    const same = old && actionKey(old) === actionKey(input.action)
+    if ((!busy || asked) && !same) out.action = proposed(input.action)
+  } else if (asked && note && old) out.action = null
+  return out
 }
 
 // --- Emoji op berichten ---

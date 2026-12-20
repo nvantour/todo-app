@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { READONLY_BASES } from '../../src/data/replies'
 
 const validDay = (s: string) => {
   const d = new Date(`${s}T00:00:00Z`)
@@ -146,6 +147,27 @@ export const incomingReplySchema = z.object({
     )
     .max(6)
     .optional(),
+  action: z
+    .object({
+      label: z.string().trim().min(1).max(60),
+      steps: z
+        .array(
+          z.object({
+            baseId: z.string().regex(/^app[A-Za-z0-9]{14}$/).refine((id) => !READONLY_BASES[id], 'In deze base wijzigen we niets (alleen lezen)'),
+            tableId: z.string().regex(/^tbl[A-Za-z0-9]{14}$/),
+            recordId: z.string().regex(/^rec[A-Za-z0-9]{14}$/),
+            record: z.string().trim().min(1).max(120),
+            field: z.string().trim().min(1).max(120),
+            from: z.string().trim().max(200),
+            to: z.string().trim().min(1, 'Een veld leegmaken kan niet').max(200),
+          }),
+        )
+        .min(1)
+        .max(4),
+      letOp: z.string().trim().min(1).max(400).optional(),
+    })
+    .optional(),
+  orderNote: z.string().trim().min(1).max(600).optional(),
 })
 
 export const repliesInSchema = z.object({ replies: z.array(incomingReplySchema).min(1).max(100) })
@@ -157,6 +179,9 @@ export const replyResultSchema = z.object({
 })
 
 export const replySendSchema = z.object({ text: z.string().trim().min(1).max(10_000) })
+
+/** Alleen de app: de actie op de kaart uitvoeren. `key` = de vingerafdruk van de actie die Nino aanvinkte (actionKey). */
+export const replyActionSchema = z.object({ key: z.string().min(1).max(4000) })
 
 /** Alleen de app: emoji op een Google Chat-bericht. */
 export const replyReactSchema = z.object({

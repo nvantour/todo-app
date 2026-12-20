@@ -4,11 +4,12 @@ import { authenticate, type AuthDeps, type AuthResult } from './auth'
 import { buildBrief } from './brief'
 import { runCapture, type AiCapture } from './capture'
 import { HttpError, badRequest, notFound } from './errors'
-import { airtableResolveSchema, captureSchema, deviceSchema, newTodoSchema, patchTodoSchema, reactionResultSchema, replyReactSchema, replyResultSchema, replySendSchema, repliesInSchema, scheduleSchema, suggestionSchema } from './schemas'
+import { airtableResolveSchema, captureSchema, deviceSchema, newTodoSchema, patchTodoSchema, reactionResultSchema, replyActionSchema, replyReactSchema, replyResultSchema, replySendSchema, repliesInSchema, scheduleSchema, suggestionSchema } from './schemas'
 import type { ReactionStatus, ReplyChannel, ReplyStatus } from '../../src/model/types'
 import { detectClient, parseFilter, type TodoService } from './service'
 import { generateToken, hashToken } from './tokens'
-import { postAirtableComment, resolveAirtable } from './airtable'
+import { postAirtableComment, resolveAirtable, runAirtableAction } from './airtable'
+import { actionKey, orderPending } from '../../src/data/replies'
 import { runCalendarScan, type PrepJudge } from './calendarScan'
 import { runReplyScan } from './replyScan'
 import type { GoogleService } from './google'
@@ -288,6 +289,7 @@ const list = (v: string | undefined) => (v ? v.split(',').map((x) => x.trim()).f
  * - POST /replies/:id/result: het verzendscript meldt voortgang (sending → sent/failed).
  * - POST /replies/:id/send: Google Chat of Airtable versturen — alleen vanuit de app (vinkje), nooit met een token van Claude.
  * - POST /replies/:id/react: emoji op een Google Chat-bericht — alleen vanuit de app.
+ * - POST /replies/:id/action: de actie op de kaart uitvoeren in Airtable — alleen vanuit de app (vinkje), nooit met een token van Claude.
  * - GET /reactions?status=queued&channel=teams,slack: het verzendscript haalt de emoji-wachtrij op.
  * - POST /replies/:id/reactions/:rid/result: het verzendscript meldt voortgang van een emoji.
  */
@@ -327,6 +329,31 @@ async function replies(req: ApiRequest, method: string, path: string, auth: Auth
   if (result && method === 'POST') {
     const { status, error } = parseBody(replyResultSchema, req.body)
     return json(200, { reply: await service.setReplyResult(auth.uid, decodeURIComponent(result[1]), status, error) })
+  }
+  const act = /^\/replies\/([^/]+)\/action$/.exec(path)
+  if (act && method === 'POST') {
+    if (auth.via !== 'idToken') throw new HttpError(403, 'forbidden', 'Een actie uitvoeren kan alleen vanuit de app zelf, met het vinkje.')
+    const { key } = parseBody(replyActionSchema, req.body)
+    const id = decodeURIComponent(act[1])
+    const reply = await service.getReply(auth.uid, id)
+    const action = reply.action
+    if (!action?.steps?.length) throw badRequest('Op deze kaart staat geen actie.', 'no_action')
+    if (orderPending(reply)) throw badRequest('Je vroeg Claude om iets anders; wacht op het nieuwe voorstel.', 'order_pending')
+    // Alleen uitvoeren wat Nino zag toen hij het vinkje zette: een nieuwe ronde van Claude kan de actie intussen hebben vervangen.
+    if (key !== actionKey(action)) throw new HttpError(409, 'action_changed', 'De actie op deze kaart is intussen veranderd. Er is niets gewijzigd; kijk opnieuw en vink hem weer aan.')
+    if (action.status === 'done') return json(200, { done: true, stepsDone: action.steps.length })
+    const started = action.startedAt ? Date.parse(action.startedAt) : 0
+    if (action.status === 'running' && Date.now() - started < 120_000) throw new HttpError(409, 'action_running', 'Deze actie wordt al uitgevoerd.')
+    const token = need(deps.airtableToken?.(), 'Airtable is nog niet ingesteld op de server (AIRTABLE_API_TOKEN).')
+    await service.setReplyAction(auth.uid, id, { status: 'running', error: null })
+    let outcome
+    try {
+      outcome = await runAirtableAction(token, action.steps, deps.fetch)
+    } catch (e) {
+      outcome = { done: false, stepsDone: 0, error: `Onverwachte fout: ${e instanceof Error ? e.message : 'onbekend'}. Kijk in Airtable of er iets gewijzigd is.` }
+    }
+    await service.setReplyAction(auth.uid, id, outcome.done ? { status: 'done', error: null, stepsDone: outcome.stepsDone } : { status: 'failed', error: outcome.error ?? 'Niet gelukt.', stepsDone: outcome.stepsDone })
+    return json(200, outcome)
   }
   const send = /^\/replies\/([^/]+)\/send$/.exec(path)
   if (send && method === 'POST') {
