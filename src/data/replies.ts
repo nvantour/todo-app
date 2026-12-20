@@ -1,4 +1,4 @@
-import type { AppData, ReactionRequest, Reply, ReplyChannel, ReplyMessage, ReplyReaction, ReplyStatus, ReplyTarget } from '../model/types'
+import type { AppData, ReactionRequest, Reply, ReplyChannel, ReplyGroup, ReplyMessage, ReplyReaction, ReplyStatus, ReplyTarget } from '../model/types'
 
 /** Wat Claude (met concept) of de scan op de server (zonder concept: `draft` leeg) aanlevert voor één gesprek. */
 export interface IncomingReply {
@@ -12,7 +12,39 @@ export interface IncomingReply {
   messages: ReplyMessage[]
   draft: string
   reason?: string
+  /** Groep op de tab (Claude). Ontbreekt = wat er al stond. */
+  group?: ReplyGroup
+  /** Voorstel voor "Op je lijst" (Claude). Ontbreekt = wat er al stond. */
+  task?: string
 }
+
+/** Groepen op de tab, in volgorde, met de uitleg eronder. */
+export const GROUPS: { key: ReplyGroup; title: string; hint: string }[] = [
+  { key: 'vandaag', title: 'Vandaag', hint: 'Vervalt vandaag, of doet schade als het blijft liggen.' },
+  { key: 'checken', title: 'Even checken', hint: 'Een kort antwoord, een afspraak, even kijken.' },
+  { key: 'opvolgen', title: 'Opvolgen', hint: 'Jij vroeg iets en er kwam nog geen antwoord.' },
+  { key: 'lijst', title: 'Naar je lijst', hint: 'Later lezen of doen.' },
+  { key: 'archiveren', title: 'Archiveren', hint: 'Hoeft volgens Claude geen antwoord.' },
+]
+
+export const groupOf = (r: Pick<Reply, 'group'>): ReplyGroup => (r.group && GROUPS.some((g) => g.key === r.group) ? r.group : 'checken')
+
+/** Dichte kaarten van de laatste 24 uur, voor het paneel onder de kanalen. Nieuwste eerst. */
+export function recentlyClosed(data: AppData, now = Date.now()): Reply[] {
+  const day = 24 * 3600_000
+  return data.replies
+    .filter((r) => r.status === 'dismissed' && r.closedAt && now - Date.parse(r.closedAt) < day)
+    .sort((a, b) => (b.closedAt ?? '').localeCompare(a.closedAt ?? ''))
+}
+
+/** Velden om een kaart te sluiten, met de reden erbij. */
+export const closing = (by: 'answered' | 'me', note: string, stamp: string): Pick<Reply, 'status' | 'closedBy' | 'closedNote' | 'closedAt' | 'error'> => ({
+  status: 'dismissed',
+  closedBy: by,
+  closedNote: note,
+  closedAt: stamp,
+  error: null,
+})
 
 export const CHANNEL_NAME: Record<ReplyChannel, string> = { mail: 'Mail', gchat: 'Google Chat', slack: 'Slack', teams: 'Teams', airtable: 'Airtable' }
 
@@ -109,6 +141,8 @@ export function mergeReply(existing: Reply | undefined, input: IncomingReply, st
     target: input.target,
     messages: mergeMessages(existing?.messages ?? [], input.messages),
     reason: input.reason ?? '',
+    ...(input.group ? { group: input.group } : existing?.group ? { group: existing.group } : {}),
+    ...(input.task ? { task: input.task } : existing?.task ? { task: existing.task } : {}),
   }
   const answered = answeredByMe(base.messages, existing?.reactionQueue)
   if (!existing) {
@@ -120,7 +154,8 @@ export function mergeReply(existing: Reply | undefined, input: IncomingReply, st
   }
   if (existing.status === 'approved' || existing.status === 'sending') return { reply: existing, change: 'skipped' }
   if (answered) {
-    if (existing.status === 'open' || existing.status === 'failed') return { change: 'closed', reply: { ...existing, ...base, projectId: input.projectId ?? existing.projectId, status: 'dismissed', error: null, updatedAt: stamp } }
+    if (existing.status === 'open' || existing.status === 'failed')
+      return { change: 'closed', reply: { ...existing, ...base, projectId: input.projectId ?? existing.projectId, ...closing('answered', 'je reageerde in het gesprek', stamp), updatedAt: stamp } }
     return { reply: existing, change: 'skipped' }
   }
   if (existing.status === 'sent' || existing.status === 'dismissed') {
@@ -129,7 +164,11 @@ export function mergeReply(existing: Reply | undefined, input: IncomingReply, st
     const since = existing.status === 'sent' ? (existing.sentAt ?? existing.updatedAt) : existing.updatedAt
     const fresh = input.messages.some((m) => !m.mine && m.at && m.at > since)
     if (!fresh) return { reply: existing, change: 'skipped' }
-    return { change: 'reopened', reply: { ...existing, ...base, projectId: input.projectId ?? existing.projectId, draft: input.draft, draftEdited: false, status: 'open', error: null, approvedAt: null, updatedAt: stamp } }
+    const rest: Reply = { ...existing }
+    delete rest.closedBy
+    delete rest.closedNote
+    delete rest.closedAt
+    return { change: 'reopened', reply: { ...rest, ...base, projectId: input.projectId ?? existing.projectId, draft: input.draft, draftEdited: false, status: 'open', error: null, approvedAt: null, updatedAt: stamp } }
   }
   // open of failed
   const draft = existing.draftEdited || !input.draft ? existing.draft : input.draft

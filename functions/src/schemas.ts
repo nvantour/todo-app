@@ -114,6 +114,8 @@ export const incomingReplySchema = z.object({
   messages: z.array(replyMessageSchema).max(50),
   draft: z.string().trim().min(1, 'Een voorstel voor het antwoord is verplicht').max(10_000),
   reason: z.string().max(1000).optional(),
+  group: z.enum(['vandaag', 'checken', 'opvolgen', 'lijst', 'archiveren']).optional(),
+  task: z.string().trim().min(1).max(300).optional(),
 })
 
 export const repliesInSchema = z.object({ replies: z.array(incomingReplySchema).min(1).max(100) })

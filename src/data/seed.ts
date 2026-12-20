@@ -173,6 +173,8 @@ function seedReplies(stamp: string): Reply[] {
       ],
       draft: 'Hoi Thalia,\n\nDat lukt. Ik stuur je donderdag de volgorde met een korte onderbouwing per test.\n\nGroet,\nNino',
       reason: 'Thalia vraagt voor vrijdag om de volgorde van de Q1-tests.',
+      group: 'vandaag',
+      task: 'Volgorde Q1-tests naar Thalia sturen',
     },
     {
       ...base,
@@ -228,6 +230,8 @@ function seedReplies(stamp: string): Reply[] {
       messages: [{ author: 'Yuran van den Bosch', text: '@Nino van Tour @Ruud van der Veer @Alexandros Kakakis staat klaar voor QA!', at: '2026-11-26T11:07:00Z' }],
       draft: "Looks good to me. I've also QA'd events. Sent test to Transavia",
       reason: 'Yuran meldt dat ID87 klaar is voor QA; check wie de QA oppakt.',
+      group: 'lijst',
+      task: 'QA van ID87 inplannen',
     },
     {
       ...base,
@@ -246,6 +250,8 @@ function seedReplies(stamp: string): Reply[] {
       ],
       draft: 'Doe ik, de CS-mail gaat vanochtend nog de deur uit.',
       reason: 'Thalia vraagt of je CS informeert over ID78.',
+      group: 'vandaag',
+      task: 'CS-mail ID78 versturen',
     },
     // Zo zet de scan op de server een gesprek klaar: zonder concept.
     {
@@ -274,6 +280,25 @@ function seedReplies(stamp: string): Reply[] {
       messages: [{ author: 'Nicola', text: '@Nino van Tour can OD30 go live today?', at: '2026-11-23T12:30:00Z' }],
       draft: '',
       reason: 'Nicola noemde je in #online-dialogue (Slack) terwijl je weg was.',
+      group: 'vandaag',
+    },
+    // Al beantwoord via een ander kanaal: staat in het paneel "niet in de lijst".
+    {
+      ...base,
+      id: 'r-closed',
+      channel: 'mail',
+      title: 'Datum evaluatie',
+      who: 'Mark de Jong (Keesing)',
+      url: null,
+      target: { threadId: 'voorbeeld-closed' },
+      externalId: 'gmail:voorbeeld-closed',
+      messages: [{ author: 'Mark de Jong', text: 'Wanneer plannen we de evaluatie?', at: '2026-11-23T08:00:00Z' }],
+      draft: '',
+      reason: 'Mark vraagt wanneer de evaluatie is.',
+      status: 'dismissed',
+      closedBy: 'answered',
+      closedNote: 'je antwoordde via Google Chat',
+      closedAt: stamp,
     },
   ]
 }

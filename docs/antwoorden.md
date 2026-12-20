@@ -33,7 +33,11 @@ Beperking bij Teams en Slack: de server ziet alleen wat als meldingsmail binnenk
 
 ## De kaart
 
-- **Bovenaan staat het antwoord** (tekstvak met het concept), daaronder de knoppen, daaronder het gesprek.
+- **Bovenaan staat het antwoord** (tekstvak met het concept), daaronder de vinkjes, daaronder het gesprek.
+- **Groepen** (sinds 2026-12-20, mailronde fase 1): de tab toont de kaarten in groepen: Vandaag, Even checken, Opvolgen, Naar je lijst, Archiveren (`GROUPS` / `groupOf` in `src/data/replies.ts`). Claude geeft de groep mee (`group`); zonder groep staat een kaart onder Even checken. De kanaalrij bovenin filtert binnen de groepen.
+- **Vinkjes in plaats van knoppen**: per kaart *Versturen* (mail: ook *Versturen aan allen* of *Doorsturen aan …*), *Archiveren zonder antwoord* (mail) of *Geen antwoord nodig* (chat), en *Op je lijst: <taak>* (de taak van Claude in `task`, anders "Antwoorden: <titel>"). Versturen en geen-antwoord sluiten elkaar uit. Onderin verschijnt een balk *Verwerk vinkjes*; daarna 6 seconden om het ongedaan te maken. Vinkjes blijven bewaard in de browser (`todo-app:reply-checks`) en vervallen als de kaart elders dicht gaat. Logica: `src/data/replyBatch.ts`.
+- **Mailopties** (`src/views/replies/MailOptions.tsx`): Beantwoorden / Allen beantwoorden / Doorsturen, Aan, Cc/Bcc, onderwerp en bijlagen, zoals in de Mail-tab (`draftFor` uit `src/mail/compose.ts`). Stond er iemand in cc, dan staat Allen beantwoorden voor, met de reden erbij. Doorsturen heeft een eigen tekstvak (het antwoord blijft bewaard), stuurt het oorspronkelijke bericht en de bijlagen mee, en kan pas aangevinkt worden als Aan is ingevuld. De keuze wordt op de kaart bewaard (`compose`). Archiveren zonder antwoord haalt de mail in Gmail uit de inbox.
+- **Al beantwoord**: rechts naast de kanaalrij staat "X al beantwoord · Y door jou afgehandeld" (afgelopen 24 uur, `recentlyClosed`). Dat klapt een lijst uit met per kaart waarom hij dicht ging (`closedBy`, `closedNote`, `closedAt`) en een knop *Terug in de lijst*.
 - **Mail**: de app haalt de thread vers uit Gmail en toont de echte mail (opmaak, afbeeldingen, bijlagenamen), **nieuwste mail bovenaan**, in hetzelfde afgeschermde kader als de Mail-tab (`src/mail/render.ts`, `src/views/replies/mailLive.tsx` + `mailData.ts`). Lukt dat niet (testmodus, mail niet gekoppeld), dan staat de opgeslagen tekst van de scan er.
 - **Handtekening** (mail): onder het tekstvak staat de handtekening uit Gmail zoals hij meegaat. De Gmail-API geeft alleen de handtekening die in Gmail als **standaard voor nieuwe e-mails** is gekozen. Staat die op "Geen handtekening", dan gaat de mail zonder weg en zegt de kaart dat.
 - Een chat (Google Chat, Teams, Slack) blijft in de volgorde van het gesprek.
@@ -78,7 +82,7 @@ Sinds 2026-11-26 zoekt dezelfde taak eerst zelf naar nieuwe gesprekken in **Slac
 
 ## Statussen
 
-`open` → (vinkje) → `approved` (Teams/Slack) of `sending` (mail/Chat) → `sent` | `failed`. Daarnaast `dismissed` (Negeren of Taak).
+`open` → (Verwerk vinkjes) → `approved` (Teams/Slack) of `sending` (mail/Chat) → `sent` | `failed`. Daarnaast `dismissed`: door Nino (`closedBy: 'me'`: geen antwoord nodig, gearchiveerd of alleen een taak) of omdat hij al antwoordde (`closedBy: 'answered'`, door de scan of door Claude met `close_replies` + `note`).
 Terugzetten kan vanuit `approved` (zolang het script nog niet begonnen is) en vanuit `failed`.
 
 Een nieuwe ronde van Claude of van de scan (`mergeReply` in `src/data/replies.ts`):

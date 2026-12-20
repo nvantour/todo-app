@@ -3054,3 +3054,394 @@ body.is-talk-dragging * {
   user-select: none;
   cursor: grabbing !important;
 }
+
+/* ---------- Antwoorden: groepen, vinkjes en mailopties (mailronde, fase 1) ---------- */
+
+.linkbtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 32px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font-size: 13px;
+  color: var(--ink-2);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.linkbtn:hover {
+  color: var(--ink);
+}
+
+.linkbtn.is-off,
+.linkbtn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.reply-top {
+  display: flex;
+  align-items: center;
+  gap: 8px 16px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+
+.reply-top .reply-filter {
+  margin-bottom: 0;
+}
+
+.reply-top__closed {
+  margin-left: auto;
+}
+
+.reply-closed {
+  margin-bottom: 18px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  background: var(--surface);
+  overflow: hidden;
+}
+
+.reply-closed__intro {
+  margin: 0;
+  padding: 10px 14px;
+  font-size: 13px;
+  color: var(--ink-2);
+}
+
+.reply-closed ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.reply-closed li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 14px;
+  border-top: 1px solid var(--line);
+  font-size: 13px;
+}
+
+.reply-closed__ch {
+  flex: none;
+  padding: 1px 8px;
+  border-radius: var(--r-full);
+  background: var(--hover);
+  font-size: 12px;
+  color: var(--ink-2);
+}
+
+.reply-closed__what {
+  flex: 1;
+  min-width: 0;
+}
+
+.reply-closed__note {
+  color: var(--ink-3);
+}
+
+.reply-group {
+  margin-top: 22px;
+}
+
+.reply-group__title {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ink-2);
+}
+
+.reply-group.is-vandaag .reply-group__title {
+  color: var(--danger);
+}
+
+.reply-group__n {
+  font-weight: 500;
+  letter-spacing: 0;
+  color: var(--ink-3);
+}
+
+.reply-group__hint {
+  margin: 2px 0 10px;
+  font-size: 12.5px;
+  color: var(--ink-3);
+}
+
+.reply__choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+
+.reply__choiceslegend {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+}
+
+.choice {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-full);
+  font-size: 13px;
+  cursor: pointer;
+  max-width: 100%;
+}
+
+.choice span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.choice input {
+  accent-color: var(--accent);
+  margin: 0;
+}
+
+.choice.is-on {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-weight: 500;
+}
+
+.choice.is-off {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.reply-bar {
+  position: sticky;
+  bottom: 14px;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 18px;
+  padding: 10px 12px 10px 16px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-lg);
+  background: var(--surface);
+  box-shadow: var(--shadow-pop);
+  font-size: 13.5px;
+}
+
+.reply-bar.is-pending {
+  border-color: var(--accent);
+}
+
+@media (max-width: 760px) {
+  .reply-bar {
+    bottom: calc(env(safe-area-inset-bottom) + 72px);
+  }
+
+  .reply-top__closed {
+    margin-left: 0;
+  }
+
+  .reply__choices .choice {
+    flex: 1 1 100%;
+  }
+}
+
+.mailopts {
+  margin-bottom: 8px;
+}
+
+.mailopts__mode {
+  margin-bottom: 8px;
+  flex-wrap: wrap;
+}
+
+.mailopts__grid {
+  display: grid;
+  grid-template-columns: 76px minmax(0, 1fr);
+  align-items: center;
+  gap: 6px 8px;
+  font-size: 13px;
+}
+
+.mailopts__grid label,
+.mailopts__label {
+  color: var(--ink-3);
+}
+
+.mailopts__grid input {
+  width: 100%;
+  min-width: 0;
+  min-height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-sm);
+  background: var(--bg);
+  font-size: 13px;
+}
+
+.mailopts__row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.mailopts__subject {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mailopts__why {
+  margin: 6px 0 0;
+  font-size: 12.5px;
+  color: var(--accent-text);
+}
+
+.mailopts__foot {
+  margin-top: 6px;
+}
+
+.mailopts__files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0 0 4px;
+  padding: 0;
+  list-style: none;
+}
+
+.mailopts__files li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 4px 2px 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-full);
+  font-size: 12px;
+}
+
+.mailopts__files button {
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border: 0;
+  background: none;
+  color: var(--ink-3);
+  cursor: pointer;
+}
+
+.mailopts__tools {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.mailopts__note {
+  font-size: 12px;
+  color: var(--ink-3);
+}
+
+.mailopts__err {
+  margin: 0 0 4px;
+  font-size: 12.5px;
+  color: var(--danger);
+}
+
+/* De mailopties staan op het witte "Gmail-vel" van de kaart: kleuren zoals in Gmail, in licht én donker thema. */
+.reply__compose.is-mail .mailopts {
+  margin: 0;
+  padding: 10px 16px 6px;
+  border-bottom: 1px solid #ececec;
+  color: #141412;
+}
+
+.reply__compose.is-mail .mailopts__mode {
+  background: #f1f1f1;
+}
+
+.reply__compose.is-mail .mailopts__mode button {
+  color: #5f5f5f;
+}
+
+.reply__compose.is-mail .mailopts__mode button.is-on {
+  background: #fff;
+  color: #141412;
+  box-shadow: 0 0 0 1px #dedede;
+}
+
+.reply__compose.is-mail .mailopts__grid label,
+.reply__compose.is-mail .mailopts__label {
+  color: #6b6b6b;
+}
+
+.reply__compose.is-mail .mailopts__grid input {
+  border: 0;
+  border-bottom: 1px solid #e2e2e2;
+  border-radius: 0;
+  background: transparent;
+  color: #141412;
+  padding: 0 2px;
+}
+
+.reply__compose.is-mail .mailopts__grid input:focus {
+  outline: 0;
+  border-bottom-color: var(--accent);
+}
+
+.reply__compose.is-mail .mailopts__subject {
+  color: #141412;
+}
+
+.reply__compose.is-mail .mailopts__why {
+  color: #4a3bc4;
+}
+
+.reply__compose.is-mail .linkbtn {
+  color: #5f5f5f;
+}
+
+.reply__compose.is-mail .linkbtn:hover {
+  color: #141412;
+}
+
+.reply__compose.is-mail .mailopts__foot {
+  margin: 0;
+  padding: 4px 16px 8px;
+  color: #6b6b6b;
+}
+
+.reply__compose.is-mail .mailopts__note {
+  color: #6b6b6b;
+}
+
+.reply__compose.is-mail .mailopts__files li {
+  border-color: #dedede;
+  color: #141412;
+}
+
+.reply__compose.is-mail .mailopts__files button {
+  color: #6b6b6b;
+}

@@ -238,6 +238,28 @@ export interface Reply {
   updatedAt: string
   /** Emoji die Nino vanuit de app op berichten van dit gesprek zet (nieuwste laatst). */
   reactionQueue?: ReactionRequest[]
+  /** Groep op de tab, gekozen door Claude. Ontbreekt = "Even checken". */
+  group?: ReplyGroup
+  /** Voorstel voor het vinkje "Op je lijst", in één zin (Claude). Ontbreekt = geen taakvoorstel. */
+  task?: string
+  /** Mail: hoe het antwoord eruit gaat. Ontbreekt = gewoon beantwoorden (of allen, als er iemand in cc stond). */
+  compose?: ReplyCompose
+  /** Waarom de kaart dicht is: 'answered' = Nino reageerde zelf in het gesprek (of elders), 'me' = afgehandeld met een vinkje. */
+  closedBy?: 'answered' | 'me'
+  /** Korte uitleg bij het sluiten, voor het paneel "al beantwoord" ("via Google Chat", "taak gemaakt"). */
+  closedNote?: string
+  closedAt?: string
+}
+
+/** Groepen op de tab Antwoorden, in deze volgorde. */
+export type ReplyGroup = 'vandaag' | 'checken' | 'opvolgen' | 'lijst' | 'archiveren'
+
+/** Mailopties op een kaart: zoals in de Mail-tab. Leeg veld = wat Gmail-regels voor die modus geven. */
+export interface ReplyCompose {
+  mode: 'reply' | 'all' | 'fwd'
+  to?: string
+  cc?: string
+  bcc?: string
 }
 
 export interface AppData {

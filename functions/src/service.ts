@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type { AppData, Bucket, NewTodo, Project, ReactionRequest, ReactionStatus, Reply, ReplyChannel, ReplyStatus, Suggestion, Todo } from '../../src/model/types'
-import { mergeReply, stepReaction, type ReplyChange } from '../../src/data/replies'
+import { closing, mergeReply, stepReaction, type ReplyChange } from '../../src/data/replies'
 import { addDays, nextOccurrence } from '../../src/lib/dates'
 import { detectProject } from '../../src/lib/detect'
 import { effectiveBucket, todosInBucket } from '../../src/lib/selectors'
@@ -227,7 +227,7 @@ export class TodoService {
    * Kaarten weghalen omdat Nino in het gesprek zelf al reageerde (bericht of emoji). Voor kanalen die de server
    * niet zelf kan nakijken (Slack, Teams, Airtable): Claude kijkt en meldt het. Alleen open of mislukte kaarten.
    */
-  async closeReplies(uid: string, ids: string[]): Promise<{ closed: string[]; skipped: { id: string; reason: string }[] }> {
+  async closeReplies(uid: string, ids: string[], note = 'je reageerde in het gesprek'): Promise<{ closed: string[]; skipped: { id: string; reason: string }[] }> {
     const closed: string[] = []
     const skipped: { id: string; reason: string }[] = []
     const stamp = this.stamp()
@@ -236,7 +236,7 @@ export class TodoService {
       if (!r) skipped.push({ id, reason: 'bestaat niet' })
       else if (r.status !== 'open' && r.status !== 'failed') skipped.push({ id, reason: `status is ${r.status}` })
       else {
-        await this.repo.saveReply(uid, { ...r, status: 'dismissed', error: null, updatedAt: stamp })
+        await this.repo.saveReply(uid, { ...r, ...closing('answered', note, stamp), updatedAt: stamp })
         closed.push(id)
       }
     }

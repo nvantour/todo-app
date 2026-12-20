@@ -2,7 +2,7 @@
 // Leest Google Chat en je mail (waar ook de meldingsmails van Teams en Slack in staan) en zet per gesprek
 // een kaart op de tab Antwoorden, zonder conceptantwoord. Verstuurt nooit iets.
 // Een kaart verdwijnt vanzelf zodra jij in dat gesprek hebt gereageerd.
-import type { IncomingReply } from '../../src/data/replies'
+import { closing, type IncomingReply } from '../../src/data/replies'
 import type { Reply } from '../../src/model/types'
 import type { ScanDeps, ScanResult } from './calendarScan'
 import { CHAT_DAYS, chatAnswered, chatCards, lastOtherAt, pool, readChats, readForOpenCards, readMyReactions, type MyReactions, type SpaceMessages } from './chatScan'
@@ -175,7 +175,7 @@ async function closeAnswered(
       if (!answered && thread && readThisRound && !r.draft) answered = !pendingMessage(liveMessages(thread), ctx.meEmail, ctx.mail.cutoff)
     }
     if (!answered) continue
-    await repo.saveReply(uid, { ...r, status: 'dismissed', updatedAt: ctx.stamp })
+    await repo.saveReply(uid, { ...r, ...closing('answered', r.channel === 'mail' ? 'je antwoordde in de mail' : 'je reageerde in Google Chat', ctx.stamp), updatedAt: ctx.stamp })
     closed++
   }
   return closed

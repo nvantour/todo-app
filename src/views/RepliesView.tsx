@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
-import { Check, ChevronRight, ExternalLink, ListPlus, RotateCcw, X } from 'lucide-react'
+import { Check, ChevronRight, ExternalLink, RotateCcw } from 'lucide-react'
 import type { Reply, ReplyChannel } from '../model/types'
 import { store, useAppData } from '../data/store'
-import { CHANNELS, CHANNEL_NAME, SENT_BY_APP, visibleReplies } from '../data/replies'
-import { approveReply, dismissReply, reopenReply } from '../data/sendReply'
+import { CHANNELS, CHANNEL_NAME, GROUPS, groupOf, recentlyClosed, visibleReplies } from '../data/replies'
+import { dismissReply, reopenReply } from '../data/sendReply'
+import { liveCard, pruneChecks, startBatch, toggleCheck, undoBatch, useReplyBatch, type ReplyAction } from '../data/replyBatch'
+import { MailOptionsFoot, MailOptionsHead, useMailCompose } from './replies/MailOptions'
 import { isInternal } from '../lib/sources'
 import { Link } from 'react-router-dom'
 import { LiveMailThread, SignaturePreview } from './replies/mailLive'
@@ -22,28 +24,70 @@ const time = (iso: string | null) =>
 export function RepliesView() {
   const data = useAppData()
   const replies = visibleReplies(data)
+  const batch = useReplyBatch()
   const [filter, setFilter] = useState<ReplyChannel | 'all'>('all')
+  const [closedOpen, setClosedOpen] = useState(false)
   const count = (c: ReplyChannel) => replies.filter((r) => r.channel === c && (r.status === 'open' || r.status === 'failed')).length
   const shown = filter === 'all' ? replies : replies.filter((r) => r.channel === filter)
+  const closed = recentlyClosed(data)
+  const answered = closed.filter((r) => r.closedBy === 'answered').length
+  const byMe = closed.length - answered
+  const checkedCount = Object.keys(batch.checks).length
+
+  // Vinkjes van kaarten die intussen elders zijn afgehandeld, horen er niet meer bij.
+  const openKey = replies.filter((r) => r.status === 'open' || r.status === 'failed').map((r) => r.id).join(',')
+  useEffect(() => {
+    pruneChecks(new Set(openKey.split(',').filter(Boolean)))
+  }, [openKey])
+
+  const closedLabel = [answered ? `${answered} al beantwoord` : '', byMe ? `${byMe} door jou afgehandeld` : ''].filter(Boolean).join(' · ')
 
   return (
     <>
       <header className="view-header">
         <h1>Antwoorden</h1>
-        <p>Wie wacht er op jou. Bij elk gesprek staat een antwoord klaar: pas het aan en verstuur met het vinkje.</p>
+        <p>Wie wacht er op jou. Vink per gesprek aan wat je wilt en klik op Verwerk vinkjes. Zonder vinkje gebeurt er niets.</p>
       </header>
 
-      <div className="seg reply-filter" role="group" aria-label="Kanaal">
-        <button className={filter === 'all' ? 'is-on' : ''} onClick={() => setFilter('all')}>
-          Alles
-        </button>
-        {CHANNELS.map((c) => (
-          <button key={c} className={filter === c ? 'is-on' : ''} onClick={() => setFilter(c)}>
-            {CHANNEL_NAME[c]}
-            {count(c) > 0 && <span className="reply-filter__n">{count(c)}</span>}
+      <div className="reply-top">
+        <div className="seg reply-filter" role="group" aria-label="Kanaal">
+          <button className={filter === 'all' ? 'is-on' : ''} onClick={() => setFilter('all')}>
+            Alles
           </button>
-        ))}
+          {CHANNELS.map((c) => (
+            <button key={c} className={filter === c ? 'is-on' : ''} onClick={() => setFilter(c)}>
+              {CHANNEL_NAME[c]}
+              {count(c) > 0 && <span className="reply-filter__n">{count(c)}</span>}
+            </button>
+          ))}
+        </div>
+        {closedLabel && (
+          <button className="linkbtn reply-top__closed" aria-expanded={closedOpen} onClick={() => setClosedOpen((o) => !o)}>
+            {closedOpen ? 'Verberg wat niet in de lijst staat' : closedLabel}
+          </button>
+        )}
       </div>
+
+      {closedOpen && closed.length > 0 && (
+        <section className="reply-closed" aria-label="Niet in de lijst, afgelopen 24 uur">
+          <p className="reply-closed__intro">Afgelopen 24 uur uit de lijst gegaan. Toch nog open? Zet hem terug.</p>
+          <ul>
+            {closed.map((r) => (
+              <li key={r.id}>
+                <span className="reply-closed__ch">{CHANNEL_NAME[r.channel]}</span>
+                <span className="reply-closed__what">
+                  <b>{r.who || r.title}</b>
+                  {r.who && r.title && r.title !== r.who ? ` · ${r.title}` : ''}
+                  <span className="reply-closed__note"> · {r.closedNote ?? 'afgehandeld'}, {time(r.closedAt ?? null)}</span>
+                </span>
+                <button className="btn" onClick={() => reopenReply(r)}>
+                  <RotateCcw size={14} /> Terug in de lijst
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       {shown.length === 0 && (
         <div className="empty">
@@ -52,15 +96,55 @@ export function RepliesView() {
         </div>
       )}
 
-      {shown.map((r) => (
-        <ReplyCard key={r.id} reply={r} projectName={data.projects.find((p) => p.id === r.projectId)} />
-      ))}
+      {GROUPS.map((g) => {
+        const list = shown.filter((r) => groupOf(r) === g.key)
+        if (!list.length) return null
+        return (
+          <section key={g.key} className={`reply-group is-${g.key}`} aria-labelledby={`grp-${g.key}`}>
+            <h2 id={`grp-${g.key}`} className="reply-group__title">
+              {g.title} <span className="reply-group__n">{list.length}</span>
+            </h2>
+            <p className="reply-group__hint">{g.hint}</p>
+            {list.map((r) => (
+              <ReplyCard key={r.id} reply={r} projectName={data.projects.find((p) => p.id === r.projectId)} checks={batch.checks[r.id] ?? []} busy={!!batch.pending} />
+            ))}
+          </section>
+        )
+      })}
+
+      {(checkedCount > 0 || batch.pending || batch.done) && (
+        <div className={`reply-bar${batch.pending ? ' is-pending' : ''}`} role="status">
+          {batch.pending ? (
+            <>
+              <span>
+                Wordt over <b>{batch.pending.left} s</b> verwerkt
+              </span>
+              <button className="btn" onClick={undoBatch}>
+                <RotateCcw size={15} /> Ongedaan maken
+              </button>
+            </>
+          ) : checkedCount > 0 ? (
+            <>
+              <span>
+                {checkedCount} {checkedCount === 1 ? 'gesprek' : 'gesprekken'} aangevinkt
+              </span>
+              <button className="btn is-primary" onClick={startBatch}>
+                <Check size={15} strokeWidth={2.5} /> Verwerk vinkjes
+              </button>
+            </>
+          ) : (
+            <span>{batch.done}</span>
+          )}
+        </div>
+      )}
     </>
   )
 }
 
-function ReplyCard({ reply, projectName }: { reply: Reply; projectName?: { name: string; color: string } }) {
+function ReplyCard({ reply, projectName, checks, busy }: { reply: Reply; projectName?: { name: string; color: string }; checks: ReplyAction[]; busy: boolean }) {
   const [text, setText] = useState(reply.draft)
+  // Doorsturen heeft een eigen tekst (meestal leeg of één regel); het antwoord blijft bewaard.
+  const [fwdText, setFwdText] = useState('')
   const [showAll, setShowAll] = useState(false)
   // Het gesprek staat standaard ingeklapt: eerst het concept, het gesprek alleen als je het nodig hebt.
   const [threadOpen, setThreadOpen] = useState(false)
@@ -75,6 +159,18 @@ function ReplyCard({ reply, projectName }: { reply: Reply; projectName?: { name:
   // Mail: de echte thread uit Gmail (met opmaak en afbeeldingen) en de handtekening die eronder komt.
   const live = useMailThread(isMail ? reply.target.threadId : undefined, reply.updatedAt)
   const signature = useSignature(isMail && editable)
+  const mc = useMailCompose(reply, isMail ? live : null)
+  const fwd = isMail && mc.mode === 'fwd'
+  const shownText = fwd ? fwdText : text
+  useEffect(() => {
+    liveCard.draft(reply.id, shownText)
+  }, [reply.id, shownText])
+  const canSend = editable && !noAddress && (fwd ? !!mc.to.trim() : !!text.trim())
+  // Kan het niet (meer) verstuurd worden, dan gaat het vinkje eraf: anders gaat er straks iets leegs of verkeerds uit.
+  const sendChecked = checks.includes('send')
+  useEffect(() => {
+    if (sendChecked && !canSend && !busy) toggleCheck(reply.id, 'send')
+  }, [sendChecked, canSend, busy, reply.id])
   // Mail leest van boven naar beneden: de nieuwste mail eerst. Een chat blijft in de volgorde van het gesprek.
   const ordered = isMail ? [...reply.messages].reverse() : reply.messages
   const messages = showAll ? ordered : isMail ? ordered.slice(0, 3) : ordered.slice(-3)
@@ -92,6 +188,7 @@ function ReplyCard({ reply, projectName }: { reply: Reply; projectName?: { name:
   }
 
   // Tekstvak meegroeien met de inhoud, ook als de breedte verandert (eerste opbouw, venster groter/kleiner).
+  // (hangt aan de getoonde tekst, ook bij doorsturen)
   useEffect(() => {
     const el = box.current
     if (!el) return
@@ -109,36 +206,40 @@ function ReplyCard({ reply, projectName }: { reply: Reply; projectName?: { name:
     })
     ro.observe(el)
     return () => ro.disconnect()
-  }, [text])
+  }, [shownText])
 
   function saveDraft() {
     if (text !== reply.draft) store.updateReply(reply.id, { draft: text, draftEdited: true })
   }
 
-  function makeTask() {
-    store.addTodo({
-      title: `Antwoorden: ${reply.title}`,
-      note: reply.reason,
-      projectId: reply.projectId,
-      source: { type: reply.channel === 'mail' ? 'mail' : reply.channel === 'airtable' ? 'airtable' : 'chat', label: `${CHANNEL_NAME[reply.channel]} · ${reply.title}`, url: reply.url ?? undefined, externalId: reply.externalId },
-    })
-    dismissReply(reply)
-  }
+  const sendLabel = noAddress
+    ? `Versturen kan alleen in ${CHANNEL_NAME[reply.channel]} zelf`
+    : isMail
+      ? fwd
+        ? mc.to.trim()
+          ? `Doorsturen aan ${mc.to}`
+          : 'Doorsturen (vul eerst in aan wie)'
+        : mc.mode === 'all'
+          ? 'Versturen aan allen'
+          : 'Versturen'
+      : `Versturen in ${CHANNEL_NAME[reply.channel]}`
 
   const compose = (
     <div className={`reply__compose${isMail && editable ? ' is-mail' : ''}${isMail ? '' : ` is-chat is-${reply.channel}`}`}>
       {!isMail && !locked && !noAddress && <div className="reply__composelabel">{composeLabel(reply)}</div>}
+      {isMail && editable && <MailOptionsHead c={mc} id={reply.id} disabled={busy} />}
       <textarea
         ref={box}
         className="reply__draft"
         aria-label="Jouw antwoord"
-        placeholder={noAddress ? `Antwoorden doe je in ${CHANNEL_NAME[reply.channel]} zelf: open het gesprek met de knop rechtsboven.` : `${isMail ? 'Nog geen concept' : composeLabel(reply)}. Typ je antwoord, of laat Claude er een schrijven met /chats-ophalen.`}
-        value={text}
-        disabled={locked}
-        onChange={(e) => setText(e.target.value)}
-        onBlur={saveDraft}
+        placeholder={fwd ? 'Schrijf er een regel bij (mag leeg).' : noAddress ? `Antwoorden doe je in ${CHANNEL_NAME[reply.channel]} zelf: open het gesprek met de knop rechtsboven.` : `${isMail ? 'Nog geen concept' : composeLabel(reply)}. Typ je antwoord, of laat Claude er een schrijven met /chats-ophalen.`}
+        value={shownText}
+        disabled={locked || busy}
+        onChange={(e) => (fwd ? setFwdText(e.target.value) : setText(e.target.value))}
+        onBlur={() => !fwd && saveDraft()}
         rows={2}
       />
+      {isMail && editable && <MailOptionsFoot c={mc} id={reply.id} disabled={busy} />}
       {isMail && editable && <SignaturePreview sig={signature} />}
     </div>
   )
@@ -212,23 +313,13 @@ function ReplyCard({ reply, projectName }: { reply: Reply; projectName?: { name:
 
       <footer className="reply__foot">
         <Status reply={reply} />
-        {reply.status === 'open' || reply.status === 'failed' ? (
-          <>
-            <button className="btn" onClick={makeTask} title="Geen snel antwoord: maak er een taak van">
-              <ListPlus size={15} /> Taak
-            </button>
-            <button className="btn" onClick={() => dismissReply(reply)} title="Hoeft geen antwoord">
-              <X size={15} /> Negeren
-            </button>
-            <button
-              className="btn is-primary"
-              disabled={!text.trim() || noAddress}
-              onClick={() => void approveReply(reply, text)}
-              title={noAddress ? `Versturen kan hier niet: open het gesprek in ${CHANNEL_NAME[reply.channel]}` : SENT_BY_APP.includes(reply.channel) ? 'Nu versturen' : 'Versturen: Claude doet het zo voor je, via je laptop'}
-            >
-              <Check size={15} strokeWidth={2.5} /> Versturen
-            </button>
-          </>
+        {editable ? (
+          <fieldset className="reply__choices" disabled={busy}>
+            <legend className="reply__choiceslegend">Wat moet er gebeuren?</legend>
+            <Choice id={reply.id} action="send" on={checks.includes('send')} disabled={!canSend} label={sendLabel} />
+            <Choice id={reply.id} action="dismiss" on={checks.includes('dismiss')} label={isMail ? 'Archiveren zonder antwoord' : 'Geen antwoord nodig'} />
+            <Choice id={reply.id} action="task" on={checks.includes('task')} label={`Op je lijst: ${reply.task?.trim() || `Antwoorden: ${reply.title}`}`} />
+          </fieldset>
         ) : reply.status === 'approved' ? (
           <button className="btn" onClick={() => reopenReply(reply)} title="Nog niet versturen">
             <RotateCcw size={15} /> Terugzetten
@@ -263,6 +354,16 @@ function ReplyCard({ reply, projectName }: { reply: Reply; projectName?: { name:
           </div>
         ))}
     </article>
+  )
+}
+
+/** Eén vinkje op een kaart. */
+function Choice({ id, action, on, label, disabled }: { id: string; action: ReplyAction; on: boolean; label: string; disabled?: boolean }) {
+  return (
+    <label className={`choice${on ? ' is-on' : ''}${disabled ? ' is-off' : ''}`}>
+      <input type="checkbox" checked={on} disabled={disabled} onChange={() => toggleCheck(id, action)} />
+      <span>{label}</span>
+    </label>
   )
 }
 

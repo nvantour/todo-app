@@ -1,8 +1,9 @@
-import type { Reply, ReplyMessage } from '../model/types'
+import type { Reply, ReplyCompose, ReplyMessage } from '../model/types'
+import type { OutgoingFile } from '../mail/mail'
 import { store } from './store'
 import { apiCall, hasServer } from './server'
 import { newId, nowISO } from './logic'
-import { buildReaction, enqueue, stepReaction } from './replies'
+import { CHANNEL_NAME, buildReaction, closing, enqueue, stepReaction } from './replies'
 
 /**
  * Het vinkje op een kaart. Nino keurt de tekst goed; daarna:
@@ -12,9 +13,10 @@ import { buildReaction, enqueue, stepReaction } from './replies'
  * - Teams en Slack: status "approved"; de wachter op de laptop (claude-sender/) laat Claude precies deze tekst versturen.
  * Claude verstuurt nooit zelf: alleen deze klik zet iets in gang.
  */
-export async function approveReply(reply: Reply, draft: string): Promise<void> {
+export async function approveReply(reply: Reply, draft: string, mailExtra: { compose?: ReplyCompose; files?: OutgoingFile[] } = {}): Promise<void> {
   const text = draft.trim()
-  if (!text) throw new Error('Het antwoord is leeg.')
+  const forwarding = reply.channel === 'mail' && mailExtra.compose?.mode === 'fwd'
+  if (!text && !forwarding) throw new Error('Het antwoord is leeg.')
   const stamp = nowISO()
   const edited = reply.draftEdited || text !== reply.draft.trim()
 
@@ -31,7 +33,7 @@ export async function approveReply(reply: Reply, draft: string): Promise<void> {
 
   store.updateReply(reply.id, { draft: text, draftEdited: edited, status: 'sending', approvedAt: stamp, error: null })
   try {
-    if (reply.channel === 'mail') await sendMail(reply, text)
+    if (reply.channel === 'mail') await sendMail(reply, text, mailExtra.compose, mailExtra.files)
     else await apiCall(`/replies/${encodeURIComponent(reply.id)}/send`, { method: 'POST', body: JSON.stringify({ text }) })
     store.updateReply(reply.id, { status: 'sent', sentAt: nowISO(), error: null })
   } catch (e) {
@@ -39,7 +41,7 @@ export async function approveReply(reply: Reply, draft: string): Promise<void> {
   }
 }
 
-async function sendMail(reply: Reply, text: string) {
+async function sendMail(reply: Reply, text: string, compose?: ReplyCompose, files: OutgoingFile[] = []) {
   const threadId = reply.target.threadId
   if (!threadId) throw new Error('Onbekend welke mail-thread dit is.')
   // De mailcode pas laden als hij nodig is (hij is groot).
@@ -48,13 +50,59 @@ async function sendMail(reply: Reply, text: string) {
   if (!access.ok) throw new Error('Mail is niet gekoppeld. Koppel Google opnieuw in Instellingen.')
   const email = access.email
   const [thread, sig] = await Promise.all([mail.getThread(email, threadId), mail.getSignature(email).catch(() => ({ html: '', text: '' }))])
-  const draft = draftFor(thread, 'reply', email, text)
+  // Zoals in de Mail-tab: beantwoorden, allen beantwoorden of doorsturen, met wat Nino in Aan/Cc/Bcc zette.
+  const mode = compose?.mode ?? 'reply'
+  const draft = draftFor(thread, mode, email, text)
+  if (compose?.to?.trim()) draft.to = compose.to
+  if (compose?.cc !== undefined) draft.cc = compose.cc
+  if (compose?.bcc !== undefined) draft.bcc = compose.bcc
+  if (mode === 'fwd' && !draft.to.trim()) throw new Error('Vul in aan wie je de mail doorstuurt.')
+  // Doorsturen: de bijlagen van het oorspronkelijke bericht gaan mee, net als in de Mail-tab.
+  const original = mode === 'fwd' ? await originalFiles(mail, email, thread) : []
+  draft.att = [...original, ...files]
   await mail.send(email, outgoing(draft, thread, sig))
   await mail.setInInbox(email, thread.id, false).catch(() => undefined)
 }
 
+async function originalFiles(mail: typeof import('../mail/mail'), email: string, t: import('../mail/mail').Thread): Promise<OutgoingFile[]> {
+  const m = t.messages.at(-1)
+  const list = (m?.attachments ?? []).filter((a) => a.id)
+  return Promise.all(
+    list.map(async (a) => {
+      const bytes = await mail.getAttachment(email, m!.id, a.id!)
+      let bin = ''
+      for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
+      return { name: a.name, mime: a.mime ?? 'application/octet-stream', size: a.size, data: btoa(bin) }
+    }),
+  )
+}
+
+/** Mail zonder antwoord archiveren (uit Nieuw). Mislukt het, dan blijft de mail gewoon in de inbox staan. */
+export async function archiveMail(reply: Reply): Promise<void> {
+  const threadId = reply.target.threadId
+  if (reply.channel !== 'mail' || !threadId || !hasServer()) return
+  const [{ checkAccess }, mail] = await Promise.all([import('../mail/gmail/auth'), import('../mail/mail')])
+  const access = await checkAccess()
+  if (access.ok) await mail.setInInbox(access.email, threadId, false)
+}
+
+/** Vinkje "Op je lijst": een taak in het werk-OS, met een link naar het gesprek. */
+export function taskFromReply(reply: Reply): void {
+  store.addTodo({
+    title: reply.task?.trim() || `Antwoorden: ${reply.title}`,
+    note: reply.reason,
+    projectId: reply.projectId,
+    source: {
+      type: reply.channel === 'mail' ? 'mail' : reply.channel === 'airtable' ? 'airtable' : 'chat',
+      label: `${CHANNEL_NAME[reply.channel]} · ${reply.title}`,
+      url: reply.url ?? undefined,
+      externalId: reply.externalId,
+    },
+  })
+}
+
 /** Negeren: kaart weg. Komt er later een nieuw bericht in dit gesprek, dan zet een nieuwe ronde hem terug. */
-export const dismissReply = (reply: Reply) => store.updateReply(reply.id, { status: 'dismissed' })
+export const dismissReply = (reply: Reply, note = 'door jou afgehandeld') => store.updateReply(reply.id, closing('me', note, nowISO()))
 
 /** Mislukt of per ongeluk goedgekeurd: terug naar open, zodat Nino opnieuw kan kiezen. */
 export const reopenReply = (reply: Reply) => store.updateReply(reply.id, { status: 'open', error: null, approvedAt: null })

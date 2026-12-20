@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Reply, ReplyMessage } from '../model/types'
-import { addMine, answeredByMe, buildReaction, canReact, enqueue, mergeMessages, mergeReply, normalizeReply, shownReactions, stepReaction, type IncomingReply } from './replies'
+import { addMine, answeredByMe, buildReaction, canReact, enqueue, groupOf, mergeMessages, mergeReply, normalizeReply, recentlyClosed, shownReactions, stepReaction, type IncomingReply } from './replies'
 
 const msg = (over: Partial<ReplyMessage> = {}): ReplyMessage => ({ author: 'Mark', text: 'Staat ID66 al live?', at: '2026-11-23T09:01:00Z', ...over })
 const card = (over: Partial<Reply> = {}): Reply => ({ ...normalizeReply('r1', { channel: 'gchat', target: { space: 'spaces/A' }, messages: [msg({ id: 'spaces/A/messages/m1' })] }), ...over })
@@ -94,5 +94,39 @@ describe('al gereageerd? (bericht of emoji)', () => {
     // daarna een nieuw bericht van de ander → gewoon weer een open kaart
     const again = mergeReply(closed.reply, input([msg(), mine(), msg({ text: 'Nog één ding', at: '2026-11-23T13:00:00Z' })]), '2026-11-23T13:05:00Z', id)
     expect(again).toMatchObject({ change: 'reopened', reply: { status: 'open' } })
+  })
+})
+
+describe('groepen en sluitreden (mailronde)', () => {
+  const input = (over: Partial<IncomingReply> = {}): IncomingReply => ({ channel: 'gchat', externalId: 'spaces/A', title: 'Mark', who: 'Mark', target: { space: 'spaces/A' }, messages: [msg()], draft: 'Ja', ...over })
+
+  it('zonder groep: Even checken; een onbekende groep ook', () => {
+    expect(groupOf({})).toBe('checken')
+    expect(groupOf({ group: 'vandaag' })).toBe('vandaag')
+    expect(groupOf({ group: 'raar' as never })).toBe('checken')
+  })
+
+  it('groep en taak van Claude blijven staan als de scan later zonder komt', () => {
+    const first = mergeReply(undefined, input({ group: 'vandaag', task: 'Cijfers ID66 sturen' }), '2026-12-20T09:00:00Z', () => 'r1').reply
+    const later = mergeReply(first, input({ draft: '' }), '2026-12-20T10:00:00Z', () => 'x').reply
+    expect(later.group).toBe('vandaag')
+    expect(later.task).toBe('Cijfers ID66 sturen')
+  })
+
+  it('al beantwoord: dicht met reden en tijd; weer open zonder die reden', () => {
+    const open = mergeReply(undefined, input(), '2026-12-20T09:00:00Z', () => 'r1').reply
+    const answered = mergeReply(open, input({ messages: [msg(), msg({ author: 'Nino', mine: true, at: '2026-11-23T09:05:00Z', text: 'Ja' })] }), '2026-12-20T10:00:00Z', () => 'x')
+    expect(answered.change).toBe('closed')
+    expect(answered.reply).toMatchObject({ status: 'dismissed', closedBy: 'answered', closedNote: 'je reageerde in het gesprek', closedAt: '2026-12-20T10:00:00Z' })
+    const again = mergeReply(answered.reply, input({ messages: [msg({ at: '2026-12-20T11:00:00Z', text: 'En nu?' })] }), '2026-12-20T11:05:00Z', () => 'x')
+    expect(again.change).toBe('reopened')
+    expect(again.reply.closedBy).toBeUndefined()
+    expect(again.reply.closedNote).toBeUndefined()
+  })
+
+  it('paneel: alleen dichte kaarten met een sluittijd van de laatste 24 uur, nieuwste eerst', () => {
+    const now = Date.parse('2026-12-20T12:00:00Z')
+    const data = { replies: [card({ id: 'a', status: 'dismissed', closedAt: '2026-12-20T08:00:00Z' }), card({ id: 'b', status: 'dismissed', closedAt: '2026-12-20T11:00:00Z' }), card({ id: 'c', status: 'dismissed', closedAt: '2026-12-18T11:00:00Z' }), card({ id: 'd', status: 'dismissed' }), card({ id: 'e', status: 'open', closedAt: '2026-12-20T11:30:00Z' })] } as never
+    expect(recentlyClosed(data, now).map((r) => r.id)).toEqual(['b', 'a'])
   })
 })
