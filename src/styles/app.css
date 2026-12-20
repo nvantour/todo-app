@@ -2220,7 +2220,8 @@ button.check.is-small::after {
  * berichten in de stijl van die tool, en de knoppen en focus in de merkkleur. De lichte balken mengen de
  * merkkleur met het thema, zodat ze ook in donker werken.
  */
-.reply {
+.reply,
+.reply-panel {
   --bar-bg: color-mix(in srgb, var(--accent) 10%, var(--surface));
   --bar-ink: var(--ink);
   --bar-sep: color-mix(in srgb, currentColor 30%, transparent);
@@ -2231,22 +2232,26 @@ button.check.is-small::after {
   --av-r: 50%;
 }
 
-.reply[class*='ch-'] {
+.reply[class*='ch-'],
+.reply-panel[class*='ch-'] {
   --accent-soft: color-mix(in srgb, var(--accent) 14%, var(--surface));
   --accent-text: color-mix(in srgb, var(--accent) 78%, var(--ink));
   --accent-ink: #fff;
 }
 
-.reply.ch-gchat {
+.reply.ch-gchat,
+.reply-panel.ch-gchat {
   --accent: #0b57d0;
   --chat-font: 'Google Sans Text', 'Google Sans', Roboto, Arial, system-ui, sans-serif;
 }
 
-.reply.ch-mail {
+.reply.ch-mail,
+.reply-panel.ch-mail {
   --accent: #0b57d0;
 }
 
-.reply.ch-slack {
+.reply.ch-slack,
+.reply-panel.ch-slack {
   --accent: #007a5a;
   --bar-bg: #4a154b;
   --bar-ink: #fff;
@@ -2257,7 +2262,8 @@ button.check.is-small::after {
   --av-r: 8px;
 }
 
-.reply.ch-teams {
+.reply.ch-teams,
+.reply-panel.ch-teams {
   --accent: #5b5fc7;
   --bar-bg: #5b5fc7;
   --bar-ink: #fff;
@@ -2265,7 +2271,8 @@ button.check.is-small::after {
   --chat-font: 'Segoe UI', system-ui, -apple-system, sans-serif;
 }
 
-.reply.ch-airtable {
+.reply.ch-airtable,
+.reply-panel.ch-airtable {
   --accent: #166ee1;
   --bar-bg: #166ee1;
   --bar-ink: #fff;
@@ -2581,11 +2588,12 @@ button.check.is-small::after {
   gap: 8px;
 }
 
-/* Gesprek in- en uitklappen; standaard ingeklapt. */
+/* Knop die het hele gesprek in het paneel rechts opent; daaronder het laatste bericht. */
 .reply__toggle {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: 3px 6px;
   width: 100%;
   margin: 12px 0 0;
   padding: 7px 10px;
@@ -2606,13 +2614,22 @@ button.check.is-small::after {
   border-color: color-mix(in srgb, var(--accent) 40%, var(--line));
 }
 
-.reply__chev {
+.reply__toggleicon {
   flex: none;
-  transition: transform 0.15s ease;
 }
 
-.reply__toggle.is-open .reply__chev {
-  transform: rotate(90deg);
+.reply__togglepreview {
+  flex: 0 0 100%;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ink-2);
+  font-weight: 400;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.reply__togglepreview b {
+  font-weight: 600;
 }
 
 .reply__togglelabel {
@@ -2628,10 +2645,6 @@ button.check.is-small::after {
   font-weight: 400;
   white-space: nowrap;
   text-overflow: ellipsis;
-}
-
-.reply__toggle.is-open + .reply__thread.is-mail {
-  margin-top: 6px;
 }
 
 .reply__more {
@@ -4233,5 +4246,127 @@ body.is-talk-dragging * {
   .reply-order__row {
     flex-direction: column;
     align-items: stretch;
+  }
+}
+
+/* ---------- Antwoorden: het hele gesprek in een paneel rechts ---------- */
+
+/* De kaart blijft het antwoord; het paneel is om te lezen. Op een breed scherm schuift de lijst opzij. */
+:root {
+  --reply-panel-w: clamp(340px, 36vw, 480px);
+}
+
+.reply.is-panel {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 28%, transparent);
+}
+
+.reply__toggle.is-open {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--ink);
+}
+
+.reply-panel {
+  position: fixed;
+  z-index: 20;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: var(--reply-panel-w);
+  max-width: 100vw;
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+  border-left: 1px solid var(--line);
+  box-shadow: var(--shadow-pop);
+  animation: panel-in 0.22s var(--ease);
+}
+
+.reply-panel .reply__bar {
+  flex: none;
+  margin: 0;
+  padding: 9px 8px 9px 16px;
+  border-radius: 0;
+}
+
+.reply-panel .reply__open {
+  margin-left: 0;
+}
+
+.reply-panel .reply__where + .reply__open,
+.reply-panel .reply__brand + .reply__open {
+  margin-left: auto;
+}
+
+.reply-panel__close {
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+
+.reply-panel__who {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 12px 18px 10px;
+  border-bottom: 1px solid var(--line);
+}
+
+.reply-panel__who strong {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.reply-panel__who span {
+  color: var(--ink-3);
+  font-size: 12.5px;
+}
+
+.reply-panel__body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 4px 18px calc(env(safe-area-inset-bottom) + 24px);
+}
+
+.reply-panel__older {
+  margin: 12px 0 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--sidebar);
+  color: var(--ink-3);
+  font-size: 12.5px;
+}
+
+/* Laptop en breder: de lijst maakt ruimte, zodat je kaart en gesprek naast elkaar ziet. Smaller dan dat ligt het
+   paneel over de lijst (en op een telefoon over het hele scherm). */
+@media (min-width: 961px) {
+  .main:has(.reply-panel) {
+    padding-right: calc(var(--reply-panel-w) + 32px);
+  }
+}
+
+@media (min-width: 961px) and (max-width: 1280px) {
+  .main:has(.reply-panel) {
+    padding-left: 20px;
+    padding-right: calc(var(--reply-panel-w) + 20px);
+  }
+}
+
+/* Telefoon: het gesprek over het hele scherm, ook over de tabbalk; het kruisje brengt je terug bij de kaart. */
+@media (max-width: 760px) {
+  .reply-panel {
+    z-index: 30;
+    width: 100vw;
+    border-left: 0;
+    padding-top: env(safe-area-inset-top);
+  }
+
+  .reply-panel .reply__open {
+    width: 40px;
+    height: 40px;
   }
 }

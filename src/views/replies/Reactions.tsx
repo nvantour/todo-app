@@ -21,7 +21,10 @@ export function Reactions({ reply, message, onReacted }: { reply: Reply; message
       if (!wrap.current?.contains(e.target as Node)) setOpen(false)
     }
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpen(false)
+      if (e.key !== 'Escape') return
+      // Alleen de kiezer dicht, niet ook het paneel met het gesprek.
+      e.preventDefault()
+      setOpen(false)
     }
     document.addEventListener('pointerdown', onDown)
     document.addEventListener('keydown', onKey)

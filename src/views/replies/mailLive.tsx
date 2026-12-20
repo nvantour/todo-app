@@ -92,9 +92,9 @@ function LiveMessage({ m, session }: { m: Message; session: MailSession }) {
   )
 }
 
-/** De mail-thread op de kaart: nieuwste mail bovenaan, eerst de laatste drie. */
-export function LiveMailThread({ live }: { live: LiveThread }) {
-  const [showAll, setShowAll] = useState(false)
+/** De mail-thread: nieuwste mail bovenaan. Eerst de laatste drie, met `all` meteen de hele draad (het paneel). */
+export function LiveMailThread({ live, all = false }: { live: LiveThread; all?: boolean }) {
+  const [showAll, setShowAll] = useState(all)
   const newestFirst = [...live.thread.messages].reverse()
   const shown = showAll ? newestFirst : newestFirst.slice(0, 3)
   return (

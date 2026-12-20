@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { ArrowLeft, BellRing, Check, ChevronRight, ExternalLink, Inbox, RotateCcw, SlidersHorizontal } from 'lucide-react'
+import { ArrowLeft, BellRing, Check, ExternalLink, Inbox, PanelRight, RotateCcw, SlidersHorizontal } from 'lucide-react'
 import type { Reply, ReplyChannel } from '../model/types'
 import { store, useAppData } from '../data/store'
 import { CHANNELS, CHANNEL_NAME, GROUPS, actionKey, canOrder, canRunAction, groupOf, orderPending, recentlyClosed, snoozedReplies, visibleReplies } from '../data/replies'
@@ -11,9 +11,10 @@ import { ActionBlock, OrderField } from './replies/Action'
 import { MailOptionsFoot, MailOptionsHead, useMailCompose } from './replies/MailOptions'
 import { isInternal } from '../lib/sources'
 import { Link, useParams } from 'react-router-dom'
-import { LiveMailThread, SignaturePreview } from './replies/mailLive'
+import { SignaturePreview } from './replies/mailLive'
 import { useMailThread, useSignature } from './replies/mailData'
-import { BrandMark, ChatThread } from './replies/ChannelLook'
+import { BrandMark } from './replies/ChannelLook'
+import { THREAD_PANEL_ID, ThreadPanel } from './replies/ThreadPanel'
 import { brandName, composeLabel, whereLabel } from './replies/channelText'
 
 const time = (iso: string | null) =>
@@ -31,6 +32,18 @@ export function RepliesView() {
   const { id: zaakId } = useParams()
   const [filter, setFilter] = useState<ReplyChannel | 'all'>('all')
   const [closedOpen, setClosedOpen] = useState(false)
+  // Het hele gesprek van één kaart staat in een paneel rechts; de kaart zelf blijft het antwoord.
+  const [panelId, setPanelId] = useState<string | null>(null)
+  // Net een emoji gezet (in het paneel): de kaart vraagt of het gesprek daarmee klaar is.
+  const [reacted, setReacted] = useState<Record<string, string>>({})
+  const setReactedFor = (id: string, emoji: string | null) =>
+    setReacted((cur) => {
+      const next = { ...cur }
+      if (emoji) next[id] = emoji
+      else delete next[id]
+      return next
+    })
+  const togglePanel = (id: string) => setPanelId((cur) => (cur === id ? null : id))
   const count = (c: ReplyChannel) => replies.filter((r) => r.channel === c && (r.status === 'open' || r.status === 'failed')).length
   const shown = filter === 'all' ? replies : replies.filter((r) => r.channel === filter)
   const closed = recentlyClosed(data)
@@ -52,6 +65,22 @@ export function RepliesView() {
 
   // Zaakpagina: /antwoorden/<id>.
   const zaak = zaakId ? data.replies.find((r) => r.id === zaakId) : undefined
+  // Het paneel hoort bij een kaart die nu in beeld staat; verdwijnt de kaart, dan gaat het paneel mee dicht.
+  const zaakLive = zaak && (zaak.status === 'open' || zaak.status === 'failed' || zaak.status === 'approved') ? zaak : undefined
+  const panelReply = panelId ? (zaakId ? (zaakLive?.id === panelId ? zaakLive : undefined) : shown.find((r) => r.id === panelId && groupOf(r) !== 'zaken')) : undefined
+  // Kaart uit beeld (ander filter, afgehandeld, andere pagina)? Dan is het paneel echt dicht en komt het niet vanzelf terug.
+  if (panelId && !panelReply) setPanelId(null)
+  const panel = panelReply && <ThreadPanel key={panelReply.id} reply={panelReply} onClose={() => setPanelId(null)} onReacted={(e) => setReactedFor(panelReply.id, e)} />
+  const cardProps = (r: Reply) => ({
+    reply: r,
+    projectName: data.projects.find((p) => p.id === r.projectId),
+    checks: batch.checks[r.id] ?? [],
+    busy: !!batch.pending,
+    panelOpen: panelReply?.id === r.id,
+    onPanel: () => togglePanel(r.id),
+    reacted: reacted[r.id] ?? null,
+    onReacted: (e: string | null) => setReactedFor(r.id, e),
+  })
   if (zaakId) {
     return (
       <>
@@ -73,13 +102,14 @@ export function RepliesView() {
             </header>
             {zaak.zaak && <ZaakBlock reply={zaak} />}
             {zaak.status === 'open' || zaak.status === 'failed' || zaak.status === 'approved' ? (
-              <ReplyCard key={`${zaak.id}-${zaak.draft.length}-${zaak.draft.slice(0, 20)}`} reply={zaak} projectName={data.projects.find((p) => p.id === zaak.projectId)} checks={batch.checks[zaak.id] ?? []} busy={!!batch.pending} />
+              <ReplyCard key={`${zaak.id}-${zaak.draft.length}-${zaak.draft.slice(0, 20)}`} {...cardProps(zaak)} />
             ) : (
               <p className="zaak__closed">Deze zaak is afgehandeld{zaak.closedNote ? `: ${zaak.closedNote}` : ''}.</p>
             )}
           </>
         )}
         <BatchBar batch={batch} />
+        {panel}
       </>
     )
   }
@@ -197,7 +227,7 @@ export function RepliesView() {
               g.key === 'zaken' ? (
                 <ZaakTeaser key={r.id} reply={r} />
               ) : (
-                <ReplyCard key={r.id} reply={r} projectName={data.projects.find((p) => p.id === r.projectId)} checks={batch.checks[r.id] ?? []} busy={!!batch.pending} />
+                <ReplyCard key={r.id} {...cardProps(r)} />
               ),
             )}
           </section>
@@ -205,6 +235,7 @@ export function RepliesView() {
       })}
 
       <BatchBar batch={batch} />
+      {panel}
     </>
   )
 }
@@ -243,15 +274,23 @@ function BatchBar({ batch }: { batch: ReturnType<typeof useReplyBatch> }) {
   )
 }
 
-function ReplyCard({ reply, projectName, checks, busy }: { reply: Reply; projectName?: { name: string; color: string }; checks: ReplyAction[]; busy: boolean }) {
+interface CardProps {
+  reply: Reply
+  projectName?: { name: string; color: string }
+  checks: ReplyAction[]
+  busy: boolean
+  /** Staat het gesprek van deze kaart open in het paneel rechts? */
+  panelOpen: boolean
+  onPanel: () => void
+  /** De emoji die net in het paneel is gezet (dan vraagt de kaart "Klaar met dit gesprek?"). */
+  reacted: string | null
+  onReacted: (emoji: string | null) => void
+}
+
+function ReplyCard({ reply, projectName, checks, busy, panelOpen, onPanel, reacted, onReacted }: CardProps) {
   const [text, setText] = useState(reply.draft)
   // Doorsturen heeft een eigen tekst (meestal leeg of één regel); het antwoord blijft bewaard.
   const [fwdText, setFwdText] = useState('')
-  const [showAll, setShowAll] = useState(false)
-  // Het gesprek staat standaard ingeklapt: eerst het concept, het gesprek alleen als je het nodig hebt.
-  const [threadOpen, setThreadOpen] = useState(false)
-  // Net een emoji gezet: vragen of het gesprek daarmee klaar is.
-  const [reacted, setReacted] = useState<string | null>(null)
   // Het veld "Opdracht aan Claude" staat dicht tot Nino erom vraagt.
   const box = useRef<HTMLTextAreaElement>(null)
   const locked = reply.status === 'approved' || reply.status === 'sending' || reply.status === 'sent'
@@ -283,15 +322,6 @@ function ReplyCard({ reply, projectName, checks, busy }: { reply: Reply; project
   useEffect(() => {
     if (actionStale && !busy) toggleCheck(reply.id, 'action')
   }, [actionStale, busy, reply.id])
-  // Mail leest van boven naar beneden: de nieuwste mail eerst. Een chat blijft in de volgorde van het gesprek.
-  const ordered = isMail ? [...reply.messages].reverse() : reply.messages
-  const messages = showAll ? ordered : isMail ? ordered.slice(0, 3) : ordered.slice(-3)
-  const more = reply.messages.length > 3 && !showAll && (
-    <button className="reply__more" onClick={() => setShowAll(true)}>
-      {reply.messages.length - 3} eerdere berichten
-    </button>
-  )
-
   // Een nieuwe ronde kan het voorstel bijwerken zolang Nino niets heeft aangepast.
   const [seenDraft, setSeenDraft] = useState(reply.draft)
   if (reply.draft !== seenDraft) {
@@ -357,7 +387,7 @@ function ReplyCard({ reply, projectName, checks, busy }: { reply: Reply; project
   )
 
   return (
-    <article className={`reply is-${reply.status} ch-${reply.channel}`} aria-label={`${CHANNEL_NAME[reply.channel]}: ${reply.title}`}>
+    <article className={`reply is-${reply.status} ch-${reply.channel}${panelOpen ? ' is-panel' : ''}`} aria-label={`${CHANNEL_NAME[reply.channel]}: ${reply.title}`}>
       <header className="reply__bar">
         <span className="reply__brand">
           <BrandMark channel={reply.channel} />
@@ -396,12 +426,13 @@ function ReplyCard({ reply, projectName, checks, busy }: { reply: Reply; project
       <TestChips tests={reply.tests} />
       <ActionBlock reply={reply} editable={editable} busy={busy} />
 
-      {!isMail && (
-        <>
-          <ThreadToggle open={threadOpen} onToggle={() => setThreadOpen((o) => !o)} count={reply.messages.length} last={reply.messages.at(-1)} isMail={false} />
-          {threadOpen && <ChatThread reply={reply} messages={messages} more={more} onReacted={setReacted} />}
-        </>
-      )}
+      <ThreadToggle
+        open={panelOpen}
+        onToggle={onPanel}
+        count={isMail && live ? live.thread.messages.length : reply.messages.length}
+        last={isMail && live ? liveLast(live.thread.messages) : reply.messages.at(-1)}
+        isMail={isMail}
+      />
 
       {compose}
 
@@ -415,13 +446,13 @@ function ReplyCard({ reply, projectName, checks, busy }: { reply: Reply; project
           <button
             className="btn is-primary"
             onClick={() => {
-              setReacted(null)
+              onReacted(null)
               dismissReply(reply)
             }}
           >
             <Check size={15} strokeWidth={2.5} /> Afhandelen
           </button>
-          <button className="btn" onClick={() => setReacted(null)}>
+          <button className="btn" onClick={() => onReacted(null)}>
             Ik antwoord ook
           </button>
         </div>
@@ -445,32 +476,6 @@ function ReplyCard({ reply, projectName, checks, busy }: { reply: Reply; project
         ) : null}
       </footer>
 
-      {isMail && (
-        <ThreadToggle
-          open={threadOpen}
-          onToggle={() => setThreadOpen((o) => !o)}
-          count={live ? live.thread.messages.length : reply.messages.length}
-          last={live ? liveLast(live.thread.messages) : reply.messages.at(-1)}
-          isMail
-        />
-      )}
-      {isMail &&
-        threadOpen &&
-        (live ? (
-          <LiveMailThread live={live} />
-        ) : (
-          <div className="reply__thread is-mail">
-            {messages.map((m, i) => (
-              <div key={i} className={`reply__msg${m.mine ? ' is-mine' : ''}`}>
-                <div className="reply__meta">
-                  <b>{m.mine ? 'Jij' : m.author}</b> {time(m.at)}
-                </div>
-                <div className="reply__text">{m.text}</div>
-              </div>
-            ))}
-            {more}
-          </div>
-        ))}
     </article>
   )
 }
@@ -505,26 +510,34 @@ function Choice({ id, action, on, label, disabled, claude, actionKey: key }: { i
   )
 }
 
-type LastMsg = { author: string; mine?: boolean; at: string | null }
+type LastMsg = { author: string; mine?: boolean; at: string | null; text?: string }
 
-const liveLast = (msgs: { from: string; me?: boolean; date: number }[]): LastMsg | undefined => {
+const liveLast = (msgs: { from: string; me?: boolean; date: number; snippet?: string }[]): LastMsg | undefined => {
   const m = msgs.at(-1)
-  return m && { author: m.from, mine: m.me, at: new Date(m.date).toISOString() }
+  return m && { author: m.from, mine: m.me, at: new Date(m.date).toISOString(), text: m.snippet }
 }
 
-/** Knop om het gesprek uit- en in te klappen, met hoeveel berichten en van wie het laatste is. */
+/** Knop die het hele gesprek in het paneel rechts opent en sluit, met hoeveel berichten en van wie het laatste is. */
 function ThreadToggle({ open, onToggle, count, last, isMail }: { open: boolean; onToggle: () => void; count: number; last?: LastMsg; isMail: boolean }) {
   if (count === 0) return null
   const noun = isMail ? (count === 1 ? 'mail' : 'mails') : count === 1 ? 'bericht' : 'berichten'
-  const lastName = last ? (last.mine ? 'jou' : last.author.replace(/\s*<.*>$/, '')) : ''
+  const author = last ? last.author.replace(/\s*<.*>$/, '') : ''
+  const lastName = last ? (last.mine ? 'jou' : author) : ''
+  // Het laatste bericht staat al op de kaart: vaak hoef je het gesprek er niet eens voor te openen.
+  const preview = last?.text?.replace(/\s+/g, ' ').trim()
   return (
-    <button className={`reply__toggle${open ? ' is-open' : ''}${isMail ? ' is-mail' : ''}`} onClick={onToggle} aria-expanded={open}>
-      <ChevronRight size={15} className="reply__chev" aria-hidden="true" />
-      <span className="reply__togglelabel">{open ? 'Gesprek verbergen' : 'Gesprek tonen'}</span>
+    <button className={`reply__toggle${open ? ' is-open' : ''}${isMail ? ' is-mail' : ''}`} onClick={onToggle} aria-expanded={open} aria-controls={open ? THREAD_PANEL_ID : undefined}>
+      <PanelRight size={15} className="reply__toggleicon" aria-hidden="true" />
+      <span className="reply__togglelabel">{open ? 'Gesprek sluiten' : 'Gesprek tonen'}</span>
       <span className="reply__togglemeta">
         {count} {noun}
         {lastName && ` · laatste van ${lastName}${last?.at ? `, ${time(last.at)}` : ''}`}
       </span>
+      {preview && (
+        <span className="reply__togglepreview">
+          <b>{last?.mine ? 'Jij' : author}:</b> {preview}
+        </span>
+      )}
     </button>
   )
 }

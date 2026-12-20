@@ -11,6 +11,17 @@ export function whereLabel(reply: Reply): string {
   return t
 }
 
+/**
+ * Het paneel toont wat op de kaart is opgeslagen: bij een chat de laatste berichten, niet de hele geschiedenis.
+ * Deze regel zegt waar je verder terug kunt lezen. Mail haalt de app zelf vers en volledig uit Gmail: geen regel.
+ */
+export function olderNote(reply: Reply): string {
+  if (reply.channel === 'mail') return ''
+  const name = CHANNEL_NAME[reply.channel]
+  if (reply.channel === 'airtable') return `Dit zijn de laatste reacties. Eerdere reacties staan bij het record in ${name}.`
+  return `Dit zijn de laatste berichten. Verder terug lezen kan in ${name} zelf.`
+}
+
 /** Hoe het invoerveld in de tool heet, als placeholder en als label boven het concept. */
 export function composeLabel(reply: Reply): string {
   switch (reply.channel) {
