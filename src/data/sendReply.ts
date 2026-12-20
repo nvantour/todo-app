@@ -4,6 +4,7 @@ import { store } from './store'
 import { apiCall, hasServer } from './server'
 import { newId, nowISO } from './logic'
 import { CHANNEL_NAME, buildReaction, closing, enqueue, stepReaction } from './replies'
+import { logEntry } from './replyRules'
 
 /**
  * Het vinkje op een kaart. Nino keurt de tekst goed; daarna:
@@ -19,15 +20,21 @@ export async function approveReply(reply: Reply, draft: string, mailExtra: { com
   if (!text && !forwarding) throw new Error('Het antwoord is leeg.')
   const stamp = nowISO()
   const edited = reply.draftEdited || text !== reply.draft.trim()
+  // Voor de meting: ging het concept van Claude ongewijzigd de deur uit? (Doorsturen telt niet mee.)
+  const log = (at: string) => {
+    if (!forwarding) store.logReply(logEntry({ ...reply, draftEdited: edited }, text, newId(), at))
+  }
 
   if (reply.channel === 'teams' || reply.channel === 'slack') {
     store.updateReply(reply.id, { draft: text, draftEdited: edited, status: 'approved', approvedAt: stamp, error: null })
+    log(stamp)
     return
   }
 
   // Testmodus zonder server: doen alsof, zodat de kaart te testen is.
   if (!hasServer()) {
     store.updateReply(reply.id, { draft: text, draftEdited: edited, status: 'sent', approvedAt: stamp, sentAt: stamp, error: null })
+    log(stamp)
     return
   }
 
@@ -35,7 +42,9 @@ export async function approveReply(reply: Reply, draft: string, mailExtra: { com
   try {
     if (reply.channel === 'mail') await sendMail(reply, text, mailExtra.compose, mailExtra.files)
     else await apiCall(`/replies/${encodeURIComponent(reply.id)}/send`, { method: 'POST', body: JSON.stringify({ text }) })
-    store.updateReply(reply.id, { status: 'sent', sentAt: nowISO(), error: null })
+    const sentAt = nowISO()
+    store.updateReply(reply.id, { status: 'sent', sentAt, error: null })
+    log(sentAt)
   } catch (e) {
     store.updateReply(reply.id, { status: 'failed', error: e instanceof Error ? e.message : 'Versturen mislukt.' })
   }
@@ -103,6 +112,21 @@ export function taskFromReply(reply: Reply): void {
 
 /** Negeren: kaart weg. Komt er later een nieuw bericht in dit gesprek, dan zet een nieuwe ronde hem terug. */
 export const dismissReply = (reply: Reply, note = 'door jou afgehandeld') => store.updateReply(reply.id, closing('me', note, nowISO()))
+
+/**
+ * Stil gearchiveerd, maar toch van belang: terug in je Gmail-inbox. De kaart blijft dicht (er hoeft geen antwoord op);
+ * omdat er een kaart voor deze thread is, archiveert de scan hem niet opnieuw.
+ */
+export async function restoreQuiet(reply: Reply): Promise<void> {
+  const threadId = reply.target.threadId
+  if (hasServer() && threadId) {
+    const [{ checkAccess }, gmail] = await Promise.all([import('../mail/gmail/auth'), import('../mail/gmail/api')])
+    const access = await checkAccess()
+    if (!access.ok) throw new Error('Mail is niet gekoppeld. Koppel Google opnieuw in Instellingen.')
+    await gmail.setInInbox(access.email, threadId, true)
+  }
+  store.updateReply(reply.id, closing('me', 'teruggezet in je inbox', nowISO()))
+}
 
 /** Mislukt of per ongeluk goedgekeurd: terug naar open, zodat Nino opnieuw kan kiezen. */
 export const reopenReply = (reply: Reply) => store.updateReply(reply.id, { status: 'open', error: null, approvedAt: null })

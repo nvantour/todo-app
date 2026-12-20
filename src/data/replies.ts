@@ -65,7 +65,7 @@ export function recentlyClosed(data: AppData, now = Date.now()): Reply[] {
 }
 
 /** Velden om een kaart te sluiten, met de reden erbij. */
-export const closing = (by: 'answered' | 'me', note: string, stamp: string): Pick<Reply, 'status' | 'closedBy' | 'closedNote' | 'closedAt' | 'error'> => ({
+export const closing = (by: 'answered' | 'me' | 'quiet', note: string, stamp: string): Pick<Reply, 'status' | 'closedBy' | 'closedNote' | 'closedAt' | 'error'> => ({
   status: 'dismissed',
   closedBy: by,
   closedNote: note,
@@ -158,6 +158,9 @@ export function answeredByMe(messages: ReplyMessage[], fromApp: ReactionRequest[
 
 export type ReplyChange = 'created' | 'updated' | 'reopened' | 'closed' | 'skipped'
 
+/** Het concept van Claude apart bewaren (voor de meting); een leeg concept (scan) telt niet. */
+const claudeDraftOf = (draft: string): Pick<Reply, 'claudeDraft'> => (draft.trim() ? { claudeDraft: draft } : {})
+
 export function mergeReply(existing: Reply | undefined, input: IncomingReply, stamp: string, newId: () => string): { reply: Reply; change: ReplyChange } {
   const base: Pick<Reply, 'channel' | 'externalId' | 'title' | 'who' | 'url' | 'target' | 'messages' | 'reason' | 'group' | 'task' | 'zaak' | 'tests' | 'followUp'> = {
     channel: input.channel,
@@ -182,7 +185,7 @@ export function mergeReply(existing: Reply | undefined, input: IncomingReply, st
     if (answered) return { change: 'skipped', reply: { ...base, id: '', projectId: input.projectId ?? null, draft: input.draft, draftEdited: false, status: 'dismissed', error: null, approvedAt: null, sentAt: null, createdAt: stamp, updatedAt: stamp } }
     return {
       change: 'created',
-      reply: { ...base, id: newId(), projectId: input.projectId ?? null, draft: input.draft, draftEdited: false, status: 'open', error: null, approvedAt: null, sentAt: null, createdAt: stamp, updatedAt: stamp },
+      reply: { ...base, id: newId(), projectId: input.projectId ?? null, draft: input.draft, draftEdited: false, ...claudeDraftOf(input.draft), status: 'open', error: null, approvedAt: null, sentAt: null, createdAt: stamp, updatedAt: stamp },
     }
   }
   if (existing.status === 'approved' || existing.status === 'sending') return { reply: existing, change: 'skipped' }
@@ -206,11 +209,13 @@ export function mergeReply(existing: Reply | undefined, input: IncomingReply, st
     delete rest.closedAt
     delete rest.snoozeUntil
     if (!waiting) delete rest.followUp
-    return { change: 'reopened', reply: { ...rest, ...base, projectId: input.projectId ?? existing.projectId, draft: input.draft, draftEdited: false, status: 'open', error: null, approvedAt: null, updatedAt: stamp } }
+    delete rest.claudeDraft
+    return { change: 'reopened', reply: { ...rest, ...base, projectId: input.projectId ?? existing.projectId, draft: input.draft, draftEdited: false, ...claudeDraftOf(input.draft), status: 'open', error: null, approvedAt: null, updatedAt: stamp } }
   }
   // open of failed
   const draft = existing.draftEdited || !input.draft ? existing.draft : input.draft
-  const updated: Reply = { ...existing, ...base, projectId: input.projectId ?? existing.projectId, draft, updatedAt: stamp }
+  const fromClaude = !existing.draftEdited && !!input.draft
+  const updated: Reply = { ...existing, ...base, projectId: input.projectId ?? existing.projectId, draft, ...(fromClaude ? claudeDraftOf(input.draft) : {}), updatedAt: stamp }
   if (!waiting) delete updated.followUp
   // Weggezet met "Herinner me", maar er kwam intussen een nieuw bericht van een ander: dan meteen terug.
   const lastOld = existing.messages.at(-1)

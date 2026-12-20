@@ -21,7 +21,16 @@ describe('MCP-tools', () => {
   it('biedt precies de afgesproken tools aan', async () => {
     const { client } = await connect()
     const names = (await client.listTools()).tools.map((t) => t.name).sort()
-    expect(names).toEqual(['add_todo', 'close_replies', 'complete_todo', 'get_brief', 'list_projects', 'list_reaction_queue', 'list_replies', 'list_send_queue', 'list_todos', 'report_reaction_result', 'report_reply_result', 'save_reply_drafts', 'schedule_todo', 'suggest_todo', 'update_todo'])
+    expect(names).toEqual(['add_todo', 'close_replies', 'complete_todo', 'get_brief', 'list_projects', 'list_reaction_queue', 'list_replies', 'list_reply_log', 'list_reply_rules', 'list_send_queue', 'list_todos', 'report_reaction_result', 'report_reply_result', 'save_reply_drafts', 'save_reply_lessons', 'schedule_todo', 'suggest_todo', 'update_todo'])
+  })
+
+  it('regels en stijl: Claude leest regels, slaat lessen op en leest wat er verstuurd is', async () => {
+    const { call, repo } = await connect()
+    const saved = (await call('save_reply_lessons', { items: [{ kind: 'proposal', text: 'Bij Lotte geen quick reminder.', who: 'Lotte', basis: '2x geschrapt' }] })).json()
+    expect(saved).toEqual({ created: 1, skipped: 0 })
+    expect((await call('list_reply_rules', {})).json()).toMatchObject({ proposed: [{ text: 'Bij Lotte geen quick reminder.', who: 'Lotte' }], rules: [], quiet: { newsletter: false } })
+    repo.replyLog.set(UID, [{ id: 'l1', replyId: 'r', channel: 'mail', who: 'Lotte', at: '2026-11-17T10:00:00Z', hadDraft: true, edited: true, claudeDraft: 'Hoi Lotte, quick reminder: lukt het?', sent: 'Hoi Lotte, lukt het?' }])
+    expect((await call('list_reply_log', { editedOnly: true })).json()).toMatchObject({ count: 1, replies: [{ claudeDraft: 'Hoi Lotte, quick reminder: lukt het?', sent: 'Hoi Lotte, lukt het?' }] })
   })
 
   it('geeft in de beschrijvingen de afspraak add_todo / suggest_todo mee', async () => {

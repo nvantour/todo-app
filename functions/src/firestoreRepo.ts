@@ -1,5 +1,5 @@
 import { getFirestore, Timestamp, type Firestore } from 'firebase-admin/firestore'
-import type { CalendarRule, Project, Reply, Suggestion, Todo } from '../../src/model/types'
+import type { CalendarRule, Project, Reply, ReplyLogEntry, ReplyRule, Suggestion, Todo } from '../../src/model/types'
 import type { AuthCode, GoogleConnection, GoogleState, OAuthClient, PushDevice, Repo, ServerState, TokenRecord } from './repo'
 
 /** Firestore weigert `undefined`; dit haalt die eruit. */
@@ -100,6 +100,15 @@ export class FirestoreRepo implements Repo {
   }
   async saveReply(uid: string, reply: Reply) {
     await this.col(uid, 'replies').doc(reply.id).set(clean(reply))
+  }
+  async listReplyRules(uid: string) {
+    return (await this.col(uid, 'replyRules').get()).docs.map((d) => ({ ...(d.data() as ReplyRule), id: d.id }))
+  }
+  async saveReplyRule(uid: string, rule: ReplyRule) {
+    await this.col(uid, 'replyRules').doc(rule.id).set(clean(rule))
+  }
+  async listReplyLog(uid: string, sinceISO: string) {
+    return (await this.col(uid, 'replyLog').where('at', '>=', sinceISO).get()).docs.map((d) => ({ ...(d.data() as ReplyLogEntry), id: d.id }))
   }
 
   async listSuggestions(uid: string) {

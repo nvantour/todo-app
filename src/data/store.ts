@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react'
-import type { AppData, CalendarRule, Discussion, NewTodo, Project, Reply, Suggestion, TaskStatus, Todo } from '../model/types'
+import type { AppData, CalendarRule, Discussion, NewTodo, Project, Reply, ReplyLogEntry, ReplyRule, Suggestion, TaskStatus, Todo } from '../model/types'
 import { detectProject } from '../lib/detect'
 import { seedData } from './seed'
 import { buildDiscussion, buildProject, buildRule, buildTodo, nowISO, preparePatch, todoFromSuggestion, toggleChanges } from './logic'
@@ -36,6 +36,10 @@ export interface Store {
   setStatuses(list: TaskStatus[]): void
   /** Tab Antwoorden: tekst aanpassen, status zetten (vinkje, negeren). Nieuwe kaarten komen van de server. */
   updateReply(id: string, patch: Partial<Reply>): void
+  /** Regels en stijl: een regel, les of schakelaar opslaan (nieuw of bestaand, op id). */
+  saveReplyRule(rule: ReplyRule): void
+  /** Logboek voor de meting: een antwoord dat de deur uitging. */
+  logReply(entry: ReplyLogEntry): void
 }
 
 const KEY = 'todo-app:v2'
@@ -50,7 +54,7 @@ export function createLocalStore(): Store {
       // oudere opslag heeft nog geen 'discussions': val terug op een lege lijst
       if (raw) {
         const saved = JSON.parse(raw) as Partial<AppData>
-        return { ...(saved as AppData), discussions: saved.discussions ?? [], statuses: saved.statuses ?? [], replies: saved.replies ?? [] }
+        return { ...(saved as AppData), discussions: saved.discussions ?? [], statuses: saved.statuses ?? [], replies: saved.replies ?? [], replyRules: saved.replyRules ?? [], replyLog: saved.replyLog ?? [] }
       }
     } catch {
       /* opslag niet beschikbaar: start met voorbeelddata */
@@ -155,6 +159,13 @@ export function createLocalStore(): Store {
     updateReply(id, patch) {
       commit({ ...data, replies: data.replies.map((r) => (r.id === id ? { ...r, ...patch, id, updatedAt: nowISO() } : r)) })
     },
+    saveReplyRule(rule) {
+      const known = data.replyRules.some((r) => r.id === rule.id)
+      commit({ ...data, replyRules: known ? data.replyRules.map((r) => (r.id === rule.id ? rule : r)) : [...data.replyRules, rule] })
+    },
+    logReply(entry) {
+      commit({ ...data, replyLog: [...data.replyLog.filter((e) => e.id !== entry.id), entry] })
+    },
   }
 }
 
@@ -196,6 +207,8 @@ export const store: Store = {
   deleteDiscussion: (id) => backend.deleteDiscussion(id),
   setStatuses: (list) => backend.setStatuses(list),
   updateReply: (id, patch) => backend.updateReply(id, patch),
+  saveReplyRule: (rule) => backend.saveReplyRule(rule),
+  logReply: (entry) => backend.logReply(entry),
 }
 
 export function useAppData(): AppData {

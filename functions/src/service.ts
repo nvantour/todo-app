@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
-import type { AppData, Bucket, NewTodo, Project, ReactionRequest, ReactionStatus, Reply, ReplyChannel, ReplyStatus, Suggestion, Todo } from '../../src/model/types'
+import type { AppData, Bucket, NewTodo, Project, ReactionRequest, ReactionStatus, Reply, ReplyChannel, ReplyLogEntry, ReplyRule, ReplyStatus, Suggestion, Todo } from '../../src/model/types'
 import { closing, mergeReply, stepReaction, type ReplyChange } from '../../src/data/replies'
+import { QUIET_KINDS, buildReplyRule, quietOn } from '../../src/data/replyRules'
 import { addDays, nextOccurrence } from '../../src/lib/dates'
 import { detectProject } from '../../src/lib/detect'
 import { effectiveBucket, todosInBucket } from '../../src/lib/selectors'
@@ -93,7 +94,7 @@ export class TodoService {
       this.repo.listProjects(uid),
       this.repo.listSuggestions(uid),
     ])
-    return { todos, projects, suggestions, labels: [], calendarRules: [], discussions: [], statuses: [], replies: [] }
+    return { todos, projects, suggestions, labels: [], calendarRules: [], discussions: [], statuses: [], replies: [], replyRules: [], replyLog: [] }
   }
 
   async listProjects(uid: string): Promise<Project[]> {
@@ -221,6 +222,57 @@ export class TodoService {
       if (change !== 'skipped') await this.repo.saveReply(uid, reply)
     }
     return counts
+  }
+
+  // --- Regels en stijl ---
+
+  /**
+   * Voor Claude, vóór het schrijven van concepten: welke regels gelden, wat hij onlangs leerde (30 dagen),
+   * wat al als voorstel klaarstaat en wat Nino afwees (niet opnieuw voorstellen), en welke stille archivering aan staat.
+   */
+  async replyRulesOverview(uid: string) {
+    const all = await this.repo.listReplyRules(uid)
+    const now = Date.parse(this.stamp())
+    const pick = (r: ReplyRule) => ({ id: r.id, text: r.text, ...(r.who ? { who: r.who } : {}), ...(r.basis ? { basis: r.basis } : {}), source: r.source, createdAt: r.createdAt })
+    return {
+      rules: all.filter((r) => r.kind === 'rule' && r.status === 'active').map(pick),
+      lessons: all.filter((r) => r.kind === 'lesson' && r.status === 'active' && now - Date.parse(r.createdAt) < 30 * 86_400_000).map(pick),
+      proposed: all.filter((r) => r.kind === 'rule' && r.status === 'proposed').map(pick),
+      rejected: all.filter((r) => r.kind !== 'quiet' && r.status === 'rejected').map(pick),
+      quiet: Object.fromEntries(QUIET_KINDS.map((q) => [q.kind, quietOn(all, q.kind)])),
+    }
+  }
+
+  /**
+   * Lessen en voorstellen van Claude. Een les geldt meteen (Nino kan hem met "Klopt niet" afkeuren);
+   * een voorstel wordt pas een regel als Nino Ja zegt. Dezelfde tekst nog een keer wordt overgeslagen.
+   */
+  async saveReplyLessons(uid: string, items: { kind: 'lesson' | 'proposal'; text: string; who?: string; basis?: string }[]): Promise<{ created: number; skipped: number }> {
+    const all = await this.repo.listReplyRules(uid)
+    const norm = (t: string) => t.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()
+    const seen = new Set(all.map((r) => norm(r.text)))
+    const stamp = this.stamp()
+    let created = 0
+    let skipped = 0
+    for (const item of items) {
+      const key = norm(item.text)
+      if (!key || seen.has(key)) {
+        skipped++
+        continue
+      }
+      seen.add(key)
+      const lesson = item.kind === 'lesson'
+      await this.repo.saveReplyRule(uid, buildReplyRule({ text: item.text, who: item.who, basis: item.basis, kind: lesson ? 'lesson' : 'rule', status: lesson ? 'active' : 'proposed', source: 'claude' }, this.newId(), stamp))
+      created++
+    }
+    return { created, skipped }
+  }
+
+  /** Verstuurde antwoorden van de laatste `days` dagen, nieuwste eerst (voor het leren van aanpassingen). */
+  async listReplyLog(uid: string, days: number, editedOnly = false): Promise<ReplyLogEntry[]> {
+    const since = new Date(Date.parse(this.stamp()) - days * 86_400_000).toISOString()
+    const log = await this.repo.listReplyLog(uid, since)
+    return log.filter((e) => !editedOnly || (e.hadDraft && e.edited)).sort((a, b) => b.at.localeCompare(a.at))
   }
 
   /**

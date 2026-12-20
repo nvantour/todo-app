@@ -244,8 +244,8 @@ export interface Reply {
   task?: string
   /** Mail: hoe het antwoord eruit gaat. Ontbreekt = gewoon beantwoorden (of allen, als er iemand in cc stond). */
   compose?: ReplyCompose
-  /** Waarom de kaart dicht is: 'answered' = Nino reageerde zelf in het gesprek (of elders), 'me' = afgehandeld met een vinkje. */
-  closedBy?: 'answered' | 'me'
+  /** Waarom de kaart dicht is: 'answered' = Nino reageerde zelf in het gesprek (of elders), 'me' = afgehandeld met een vinkje, 'quiet' = stil gearchiveerd (Regels en stijl). */
+  closedBy?: 'answered' | 'me' | 'quiet'
   /** Korte uitleg bij het sluiten, voor het paneel "al beantwoord" ("via Google Chat", "taak gemaakt"). */
   closedNote?: string
   closedAt?: string
@@ -257,6 +257,52 @@ export interface Reply {
   snoozeUntil?: string
   /** Opvolgen: Nino stuurde het laatste bericht en wacht op antwoord (de scan, uit Verzonden). Gaat dicht zodra er antwoord komt. */
   followUp?: boolean
+  /** Het concept zoals Claude het schreef, voor de meting en om van je aanpassingen te leren. */
+  claudeDraft?: string
+}
+
+/** Soort mail die de scan stil mag archiveren, als Nino dat per soort aanzet. */
+export type QuietKind = 'newsletter' | 'delivery' | 'app'
+
+/**
+ * Regels en stijl (tab Antwoorden):
+ * - rule: een vaste regel voor de concepten en de indeling ('proposed' = voorstel van Claude, Nino zegt Ja of Nee);
+ * - lesson: iets wat Claude uit een aanpassing leerde ("Klopt niet" zet hem op 'rejected');
+ * - quiet: stil archiveren van één soort mail (id `quiet-<soort>`, 'active' = aan).
+ */
+export interface ReplyRule {
+  id: string
+  kind: 'rule' | 'lesson' | 'quiet'
+  status: 'active' | 'proposed' | 'rejected'
+  /** De regel of les in één zin, in het Nederlands. */
+  text: string
+  /** Van wie: Nino typte hem zelf, of Claude stelde hem voor. */
+  source: 'nino' | 'claude'
+  /** Geldt alleen voor deze persoon (naam); leeg = voor iedereen. */
+  who?: string
+  /** Waar Claude het uit leerde, kort ("2x quick reminder geschrapt bij Lotte"). */
+  basis?: string
+  /** Alleen bij kind 'quiet'. */
+  quiet?: QuietKind
+  createdAt: string
+  updatedAt: string
+}
+
+/** Eén verstuurd antwoord, voor de meting: verstuurde Nino het concept van Claude ongewijzigd? */
+export interface ReplyLogEntry {
+  id: string
+  replyId: string
+  channel: ReplyChannel
+  who: string
+  /** Moment van versturen (of goedkeuren, bij Teams en Slack). */
+  at: string
+  /** Er was een concept van Claude. */
+  hadDraft: boolean
+  /** Nino veranderde iets aan dat concept. */
+  edited: boolean
+  /** Concept van Claude en wat er echt uitging (ingekort), om van te leren. */
+  claudeDraft?: string
+  sent: string
 }
 
 export interface ReplyZaak {
@@ -303,6 +349,10 @@ export interface AppData {
   statuses: TaskStatus[]
   /** Tab Antwoorden. */
   replies: Reply[]
+  /** Regels en stijl van Antwoorden: regels, lessen en stil archiveren. */
+  replyRules: ReplyRule[]
+  /** Verstuurde antwoorden van de laatste weken, voor de meting. */
+  replyLog: ReplyLogEntry[]
 }
 
 export type NewTodo = Pick<Todo, 'title'> & Partial<Omit<Todo, 'id' | 'createdAt' | 'updatedAt'>>

@@ -1,4 +1,4 @@
-import type { AppData, Discussion, Project, Reply, Todo } from '../model/types'
+import type { AppData, Discussion, Project, Reply, ReplyLogEntry, ReplyRule, Todo } from '../model/types'
 import { addDays, todayISO } from '../lib/dates'
 
 // Voorbeelddata voor ontwerp en ontwikkeling; alleen gebruikt zonder Firebase-config.
@@ -150,6 +150,8 @@ export function seedData(): AppData {
     discussions: seedDiscussions(stamp),
     statuses: [],
     replies: seedReplies(stamp),
+    replyRules: seedReplyRules(),
+    replyLog: seedReplyLog(),
     calendarRules: [{ id: 'qbr', match: 'QBR', titleTemplate: '{titel} voorbereiden', workdaysBefore: 3, enabled: true }],
   }
 }
@@ -157,7 +159,7 @@ export function seedData(): AppData {
 /** Voorbeeldgesprekken voor de tab Antwoorden (alleen testmodus). */
 function seedReplies(stamp: string): Reply[] {
   const base = { projectId: null, draftEdited: false, status: 'open' as const, error: null, approvedAt: null, sentAt: null, createdAt: stamp, updatedAt: stamp }
-  return [
+  const list: Reply[] = [
     {
       ...base,
       id: 'r-mail',
@@ -363,5 +365,59 @@ function seedReplies(stamp: string): Reply[] {
       closedNote: 'je antwoordde via Google Chat',
       closedAt: stamp,
     },
+    // Stil gearchiveerd (Regels en stijl): staat ook in het paneel, met Terug in je inbox.
+    {
+      ...base,
+      id: 'r-quiet',
+      channel: 'mail',
+      title: 'Frankwatching Weekly: 7 CRO-trends voor 2027',
+      who: 'Frankwatching',
+      url: null,
+      target: { threadId: 'voorbeeld-quiet' },
+      externalId: 'gmail:voorbeeld-quiet',
+      messages: [],
+      draft: '',
+      reason: 'Nieuwsbrief.',
+      status: 'dismissed',
+      closedBy: 'quiet',
+      closedNote: 'stil opgeruimd: nieuwsbrief',
+      closedAt: stamp,
+    },
   ]
+  // Het concept van Claude apart, zoals de server dat bijhoudt (voor de meting).
+  return list.map((r) => (r.draft && !r.draftEdited && r.status === 'open' ? { ...r, claudeDraft: r.draft } : r))
+}
+
+/** Regels en stijl in testmodus: twee regels, een voorstel, twee lessen; stil archiveren staat uit. */
+function seedReplyRules(): ReplyRule[] {
+  const ago = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString()
+  return [
+    { id: 'rule-1', kind: 'rule', status: 'active', text: 'Transavia en Keesing: altijd in het Engels.', source: 'nino', createdAt: ago(40), updatedAt: ago(40) },
+    { id: 'rule-2', kind: 'rule', status: 'active', text: 'Airtable-reacties met een vraag over een test gaan naar je lijst.', source: 'claude', basis: 'Je zette er 3 op je lijst', createdAt: ago(20), updatedAt: ago(12) },
+    { id: 'rule-3', kind: 'rule', status: 'proposed', text: 'Bij Lotte geen "quick reminder" in een herinnering, gewoon de vraag.', source: 'claude', who: 'Lotte', basis: '2x geschrapt in je antwoord aan Lotte', createdAt: ago(1), updatedAt: ago(1) },
+    { id: 'lesson-1', kind: 'lesson', status: 'active', text: 'Bij Marloes kort en zonder aanhef.', source: 'claude', who: 'Marloes', basis: 'Je haalde "Hoi Marloes," weg', createdAt: ago(2), updatedAt: ago(2) },
+    { id: 'lesson-2', kind: 'lesson', status: 'active', text: 'Een afspraak bevestig je met dag en tijd erbij, niet alleen "top".', source: 'claude', basis: 'Je vulde 2x de tijd aan', createdAt: ago(4), updatedAt: ago(4) },
+  ]
+}
+
+/** Logboek in testmodus: zes weken verstuurde concepten, langzaam vaker ongewijzigd. */
+function seedReplyLog(): ReplyLogEntry[] {
+  const out: ReplyLogEntry[] = []
+  const per = [[6, 2], [8, 4], [7, 4], [9, 6], [10, 7], [4, 3]] // [verstuurd, ongewijzigd] per week, oudste eerst
+  per.forEach(([total, same], w) => {
+    for (let i = 0; i < total; i++) {
+      const daysAgo = (per.length - 1 - w) * 7 + (i % 5)
+      out.push({
+        id: `log-${w}-${i}`,
+        replyId: `seed-log-${w}-${i}`,
+        channel: i % 3 === 0 ? 'gchat' : 'mail',
+        who: ['Marloes', 'Thalia', 'Mark', 'Lotte'][i % 4],
+        at: new Date(Date.now() - daysAgo * 86_400_000).toISOString(),
+        hadDraft: true,
+        edited: i >= same,
+        sent: '',
+      })
+    }
+  })
+  return out
 }

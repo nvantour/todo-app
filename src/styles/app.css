@@ -817,7 +817,8 @@ button.check:active {
 .field select,
 .field textarea,
 .add-client input,
-.client-row__top input {
+.client-row__top input,
+.rules__add input {
   width: 100%;
   min-width: 0;
   padding: 8px 10px;
@@ -838,7 +839,8 @@ button.check:active {
 .field select:focus,
 .field textarea:focus,
 .add-client input:focus,
-.client-row__top input:focus {
+.client-row__top input:focus,
+.rules__add input:focus {
   border-color: var(--accent);
 }
 
@@ -3253,17 +3255,89 @@ body.is-talk-dragging * {
   border-color: var(--accent);
 }
 
+.mailopts__summary {
+  display: none;
+}
+
 @media (max-width: 760px) {
+  /* .main heeft onderaan 150px ruimte voor de tabbalk; sticky telt die mee. Zo staat de balk net boven de tabbalk. */
   .reply-bar {
-    bottom: calc(env(safe-area-inset-bottom) + 72px);
+    bottom: -76px;
   }
 
-  .reply-top__closed {
+  /* De inspreekknop zit dan in de weg: weg zolang de balk er staat. */
+  .shell:has(.reply-bar) .dock {
+    display: none;
+  }
+
+  .reply-top {
+    gap: 6px 14px;
+  }
+
+  .reply-top .reply-filter {
+    flex: 1 1 100%;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .reply-top .reply-filter button {
+    flex: none;
+  }
+
+  .reply-top__closed,
+  .reply-top__rules.is-alone {
     margin-left: 0;
+  }
+
+  .reply-top__closed,
+  .reply-top__rules {
+    font-size: 12.5px;
+  }
+
+  .view-header.is-replies p {
+    display: none;
   }
 
   .reply__choices .choice {
     flex: 1 1 100%;
+  }
+
+  /* Mail op de telefoon: één regel "Beantwoorden · aan …", de rest pas na Wijzig. */
+  .mailopts__summary {
+    display: flex;
+    justify-content: space-between;
+    gap: 10px;
+    width: 100%;
+    padding: 6px 0;
+    border: 0;
+    background: none;
+    color: var(--ink-2);
+    font: inherit;
+    font-size: 13px;
+    text-align: left;
+  }
+
+  .mailopts__summary span:first-child {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .mailopts__change {
+    flex: none;
+    color: var(--accent-text);
+    text-decoration: underline;
+  }
+
+  .mailopts:not(.is-open) .mailopts__mode,
+  .mailopts:not(.is-open) .mailopts__grid,
+  .mailopts:not(.is-open) .mailopts__why {
+    display: none;
+  }
+
+  .reply__sig {
+    display: none;
   }
 }
 
@@ -3730,5 +3804,226 @@ body.is-talk-dragging * {
 
   .today-replies span {
     white-space: normal;
+  }
+}
+
+/* ---------- Antwoorden: Regels en stijl ---------- */
+
+.reply-top__rules {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.reply-top__rules.is-alone {
+  margin-left: auto;
+}
+
+.reply-top__badge {
+  min-width: 18px;
+  padding: 0 5px;
+  border-radius: var(--r-full);
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 18px;
+  text-align: center;
+}
+
+.reply-closed__intro.is-error {
+  border-top: 1px solid var(--line);
+  color: var(--danger);
+}
+
+.rules__group {
+  margin-top: 28px;
+}
+
+.rules__group h2 {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 0 0 6px;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.rules__n {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ink-3);
+}
+
+.rules__list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  background: var(--surface);
+  overflow: hidden;
+}
+
+.rules__item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+}
+
+.rules__item + .rules__item {
+  border-top: 1px solid var(--line);
+}
+
+.rules__item.is-proposal {
+  background: var(--accent-soft);
+}
+
+.rules__text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 14px;
+}
+
+.rules__sub {
+  display: block;
+  font-size: 12.5px;
+  color: var(--ink-3);
+}
+
+.rules__sub:empty {
+  display: none;
+}
+
+.rules__actions {
+  flex: none;
+  display: flex;
+  gap: 8px;
+}
+
+.rules__add {
+  margin-top: 10px;
+}
+
+.rules__switch {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.rules__switch input {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin-top: 2px;
+  accent-color: var(--accent);
+}
+
+.rules__switch b {
+  font-weight: 600;
+}
+
+.rules__state {
+  flex: none;
+  font-size: 12.5px;
+  color: var(--ink-3);
+}
+
+.rules__state.is-on {
+  color: var(--accent-text);
+  font-weight: 600;
+}
+
+.rules__fine {
+  margin: 8px 0 0;
+  font-size: 12.5px;
+  color: var(--ink-3);
+}
+
+.rules__big {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin: 4px 0 14px;
+}
+
+.rules__big strong {
+  font-size: 32px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.rules__big span {
+  font-size: 13px;
+  color: var(--ink-2);
+}
+
+.rules__bars {
+  display: flex;
+  gap: 10px;
+  max-width: 460px;
+}
+
+.rules__bar {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+
+.rules__bar-val {
+  font-size: 12px;
+  color: var(--ink-2);
+}
+
+.rules__bar-track {
+  position: relative;
+  width: 100%;
+  max-width: 40px;
+  height: 90px;
+  border-bottom: 1px solid var(--line-strong);
+}
+
+.rules__bar-fill {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  border-radius: 4px 4px 0 0;
+  background: var(--accent);
+}
+
+.rules__bar:last-child .rules__bar-label {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.rules__bar-label {
+  font-size: 11.5px;
+  color: var(--ink-3);
+  white-space: nowrap;
+}
+
+@media (max-width: 760px) {
+  .rules__item.is-proposal {
+    flex-wrap: wrap;
+  }
+
+  .rules__item.is-proposal .rules__actions {
+    width: 100%;
+    justify-content: flex-end;
+  }
+
+  .rules__item.is-quiet .rules__state {
+    display: none;
   }
 }

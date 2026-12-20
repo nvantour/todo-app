@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
-import { ArrowLeft, BellRing, Check, ChevronRight, ExternalLink, RotateCcw } from 'lucide-react'
+import { ArrowLeft, BellRing, Check, ChevronRight, ExternalLink, Inbox, RotateCcw, SlidersHorizontal } from 'lucide-react'
 import type { Reply, ReplyChannel } from '../model/types'
 import { store, useAppData } from '../data/store'
 import { CHANNELS, CHANNEL_NAME, GROUPS, groupOf, recentlyClosed, snoozedReplies, visibleReplies } from '../data/replies'
-import { dismissReply, reopenReply } from '../data/sendReply'
+import { dismissReply, reopenReply, restoreQuiet } from '../data/sendReply'
+import { proposals } from '../data/replyRules'
 import { DEFAULT_LATER, LATER_CHOICES, laterAt, liveCard, pruneChecks, setLater, startBatch, toggleCheck, undoBatch, useReplyBatch, type LaterKey, type ReplyAction } from '../data/replyBatch'
 import { TestChips, ZaakBlock, ZaakTeaser } from './replies/Zaak'
 import { MailOptionsFoot, MailOptionsHead, useMailCompose } from './replies/MailOptions'
@@ -33,7 +34,10 @@ export function RepliesView() {
   const shown = filter === 'all' ? replies : replies.filter((r) => r.channel === filter)
   const closed = recentlyClosed(data)
   const answered = closed.filter((r) => r.closedBy === 'answered').length
-  const byMe = closed.length - answered
+  const quiet = closed.filter((r) => r.closedBy === 'quiet').length
+  const byMe = closed.length - answered - quiet
+  const toDecide = proposals(data.replyRules).length
+  const [restoreError, setRestoreError] = useState('')
   // Vinkjes van kaarten die intussen elders zijn afgehandeld, horen er niet meer bij.
   const openKey = replies.filter((r) => r.status === 'open' || r.status === 'failed').map((r) => r.id).join(',')
   useEffect(() => {
@@ -41,7 +45,7 @@ export function RepliesView() {
   }, [openKey])
 
   const snoozed = snoozedReplies(data)
-  const closedLabel = [answered ? `${answered} al beantwoord` : '', byMe ? `${byMe} door jou afgehandeld` : '', snoozed.length ? `${snoozed.length} ${snoozed.length === 1 ? 'herinnering' : 'herinneringen'}` : '']
+  const closedLabel = [answered ? `${answered} al beantwoord` : '', byMe ? `${byMe} door jou afgehandeld` : '', quiet ? `${quiet} stil opgeruimd` : '', snoozed.length ? `${snoozed.length} ${snoozed.length === 1 ? 'herinnering' : 'herinneringen'}` : '']
     .filter(Boolean)
     .join(' · ')
 
@@ -81,7 +85,7 @@ export function RepliesView() {
 
   return (
     <>
-      <header className="view-header">
+      <header className="view-header is-replies">
         <h1>Antwoorden</h1>
         <p>Wie wacht er op jou. Vink per gesprek aan wat je wilt en klik op Verwerk vinkjes. Zonder vinkje gebeurt er niets.</p>
       </header>
@@ -103,6 +107,14 @@ export function RepliesView() {
             {closedOpen ? 'Verberg wat niet in de lijst staat' : closedLabel}
           </button>
         )}
+        <Link className={`linkbtn reply-top__rules${closedLabel ? '' : ' is-alone'}`} to="/antwoorden/regels">
+          <SlidersHorizontal size={14} /> Regels en stijl
+          {toDecide > 0 && (
+            <span className="reply-top__badge" aria-label={`${toDecide} te beslissen`}>
+              {toDecide}
+            </span>
+          )}
+        </Link>
       </div>
 
       {closedOpen && snoozed.length > 0 && (
@@ -129,6 +141,11 @@ export function RepliesView() {
       {closedOpen && closed.length > 0 && (
         <section className="reply-closed" aria-label="Niet in de lijst, afgelopen 24 uur">
           <p className="reply-closed__intro">Afgelopen 24 uur uit de lijst gegaan. Toch nog open? Zet hem terug.</p>
+          {restoreError && (
+            <p className="reply-closed__intro is-error" role="alert">
+              {restoreError}
+            </p>
+          )}
           <ul>
             {closed.map((r) => (
               <li key={r.id}>
@@ -138,9 +155,21 @@ export function RepliesView() {
                   {r.who && r.title && r.title !== r.who ? ` · ${r.title}` : ''}
                   <span className="reply-closed__note"> · {r.closedNote ?? 'afgehandeld'}, {time(r.closedAt ?? null)}</span>
                 </span>
-                <button className="btn" onClick={() => reopenReply(r)}>
-                  <RotateCcw size={14} /> Terug in de lijst
-                </button>
+                {r.closedBy === 'quiet' ? (
+                  <button
+                    className="btn"
+                    onClick={() => {
+                      setRestoreError('')
+                      restoreQuiet(r).catch((e: unknown) => setRestoreError(e instanceof Error ? e.message : 'Terugzetten mislukt.'))
+                    }}
+                  >
+                    <Inbox size={14} /> Terug in je inbox
+                  </button>
+                ) : (
+                  <button className="btn" onClick={() => reopenReply(r)}>
+                    <RotateCcw size={14} /> Terug in de lijst
+                  </button>
+                )}
               </li>
             ))}
           </ul>

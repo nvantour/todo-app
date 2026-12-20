@@ -1,4 +1,4 @@
-import type { CalendarRule, Project, Reply, Suggestion, Todo } from '../../src/model/types'
+import type { CalendarRule, Project, Reply, ReplyLogEntry, ReplyRule, Suggestion, Todo } from '../../src/model/types'
 import type { TokenKind } from './tokens'
 
 /** Een toegangsbewijs. Het document-id is de SHA-256-hash van het token (zo zoek je op hash zonder iets af te lopen). */
@@ -108,6 +108,11 @@ export interface Repo {
   listReplies(uid: string): Promise<Reply[]>
   getReply(uid: string, id: string): Promise<Reply | null>
   saveReply(uid: string, reply: Reply): Promise<void>
+  /** Regels en stijl: regels, lessen en stil archiveren. */
+  listReplyRules(uid: string): Promise<ReplyRule[]>
+  saveReplyRule(uid: string, rule: ReplyRule): Promise<void>
+  /** Verstuurde antwoorden vanaf `sinceISO` (de app schrijft ze; de server leest alleen). */
+  listReplyLog(uid: string, sinceISO: string): Promise<ReplyLogEntry[]>
 
   listDevices(uid: string): Promise<PushDevice[]>
   /** Alle apparaten van alle gebruikers (voor de geplande meldingen). */
@@ -139,6 +144,8 @@ export class MemoryRepo implements Repo {
   projects = new Map<string, Project[]>()
   suggestions = new Map<string, Suggestion[]>()
   replies = new Map<string, Reply[]>()
+  replyRules = new Map<string, ReplyRule[]>()
+  replyLog = new Map<string, ReplyLogEntry[]>()
   rules = new Map<string, CalendarRule[]>()
   google = new Map<string, GoogleConnection>()
   googleStates = new Map<string, GoogleState>()
@@ -214,6 +221,15 @@ export class MemoryRepo implements Repo {
   }
   async saveReply(uid: string, reply: Reply) {
     this.upsert(this.list(this.replies, uid), reply)
+  }
+  async listReplyRules(uid: string) {
+    return structuredClone(this.list(this.replyRules, uid))
+  }
+  async saveReplyRule(uid: string, rule: ReplyRule) {
+    this.upsert(this.list(this.replyRules, uid), rule)
+  }
+  async listReplyLog(uid: string, sinceISO: string) {
+    return structuredClone(this.list(this.replyLog, uid).filter((e) => e.at >= sinceISO))
   }
 
   async listDevices(uid: string) {

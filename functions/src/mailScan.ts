@@ -2,8 +2,8 @@
 // 1. mails van een mens, aan jou gericht, waar jij nog niet op hebt geantwoord;
 // 2. meldingsmails van Teams en Slack ("X sent a message"): die wijzen op een bericht dat je daar hebt gemist.
 // Alles hier is vaste herkenning (geen AI) en raakt het netwerk niet; replyScan.ts haalt de mails op.
-import type { IncomingReply } from '../../src/data/replies'
-import type { ReplyMessage } from '../../src/model/types'
+import { closing, type IncomingReply } from '../../src/data/replies'
+import type { Reply, ReplyMessage } from '../../src/model/types'
 import type { GmailMessage, GmailPart, GmailThread } from './googleApi'
 
 /** Hoeveel dagen terug we mail meenemen. */
@@ -219,6 +219,77 @@ export function classify(m: GmailMessage, me: string): MailKind {
   const subject = mailHeader(m, 'Subject').trim()
   if (AUTO_SUBJECT.test(subject) || SHARE_SUBJECT.test(subject) || MAXEDA_RESULTS.test(subject)) return 'auto'
   return 'person'
+}
+
+// --- stil archiveren (Regels en stijl) ---
+
+export type QuietMailKind = 'newsletter' | 'delivery' | 'app'
+
+/**
+ * Nooit stil archiveren: geld, beveiliging en inloggen, storingen, en meldingen waarin iemand jou noemt,
+ * iets aan je toewijst of op je reageert (daar kan een antwoord op moeten komen).
+ */
+const NEVER_QUIET =
+  /factu|invoice|receipt|kwitantie|betaling|payment|billing|incasso|aanmaning|security|beveilig|wachtwoord|password|verificat|verify|inlog|sign[- ]?in|log[- ]?in|2fa|two-factor|tweestaps|code\b|contract|offerte|failed|mislukt|storing|outage|incident|mentioned you|noemde je|vermeld|assigned|toegewezen|replied|reageerde|commented|reactie|comment on|invited you|nodigde je/i
+const NEVER_QUIET_LOCAL = /^(?:invoices?|receipts?|billing|security|accounts?|verify|verification)$/
+const DELIVERY =
+  /bezorg|pakket|zending|verzonden|onderweg|track ?(?:&|and) ?trace|volg je|bestelling|your order|order (?:confirm|#|\d)|shipped|shipping|out for delivery|delivered|delivery/i
+const DELIVERY_DOMAIN = /(?:^|\.)(?:postnl|dhl|dpd|ups|gls|bol|coolblue|amazon|zalando)\./
+const APP_LOCAL = /^(?:notifications?|notify|alerts?|calendar-notification|app|system|digest|updates?|activity|comments?)$/
+const NEWS_LOCAL = /^(?:newsletters?|news|nieuwsbrief|marketing|hello|info|team)$/
+
+/**
+ * Mag deze thread stil weg, en zo ja: welke soort? Alleen als er geen mens in schrijft (alles 'auto', niets van jou),
+ * niets met een ster, geen uitnodiging of deel-melding, en de nieuwste mail ná `sinceMs` binnenkwam (het moment
+ * waarop Nino de soort aanzette). Verwacht een thread met kopregels (metadata).
+ */
+export function quietKind(thread: GmailThread, me: string, sinceMs = 0): QuietMailKind | null {
+  const msgs = liveMessages(thread)
+  const last = msgs.at(-1)
+  if (!last || at(last) <= sinceMs) return null
+  if (!msgs.some(inInbox)) return null
+  if (msgs.some((m) => m.labelIds?.includes('STARRED') || classify(m, me) !== 'auto')) return null
+  const subject = mailHeader(last, 'Subject')
+  if (AUTO_SUBJECT.test(subject.trim()) || SHARE_SUBJECT.test(subject) || MAXEDA_RESULTS.test(subject)) return null
+  const from = person(mailHeader(last, 'From'))
+  const [rawLocal = '', domain = ''] = from.email.toLowerCase().split('@')
+  const local = rawLocal.replace(/\+.*$/, '')
+  if (NEVER_QUIET.test(subject) || NEVER_QUIET.test(from.name) || NEVER_QUIET_LOCAL.test(local)) return null
+  if (DELIVERY.test(subject) || DELIVERY_DOMAIN.test(`.${domain}`)) return 'delivery'
+  if (APP_LOCAL.test(local) || AUTO_DOMAIN.test(domain)) return 'app'
+  const listMail = !!(mailHeader(last, 'List-Unsubscribe') || mailHeader(last, 'List-Id'))
+  if (listMail || NEWS_LOCAL.test(local) || last.labelIds?.includes('CATEGORY_PROMOTIONS')) return 'newsletter'
+  if (last.labelIds?.some((l) => l === 'CATEGORY_UPDATES' || l === 'CATEGORY_SOCIAL' || l === 'CATEGORY_FORUMS')) return 'app'
+  return null
+}
+
+const QUIET_NOTE: Record<QuietMailKind, string> = { newsletter: 'nieuwsbrief', delivery: 'bezorgmelding', app: 'melding van een app' }
+
+/** Dichte kaart voor een stil gearchiveerde thread: staat in het paneel "stil opgeruimd", met Terug in je inbox. */
+export function quietCard(thread: GmailThread, kind: QuietMailKind, id: string, stamp: string): Reply {
+  const msgs = liveMessages(thread)
+  const last = msgs.at(-1)
+  const subject = cleanSubject((last && mailHeader(last, 'Subject')) || (msgs[0] ? mailHeader(msgs[0], 'Subject') : ''))
+  const note = QUIET_NOTE[kind]
+  return {
+    id,
+    channel: 'mail',
+    title: subject || '(geen onderwerp)',
+    who: last ? person(mailHeader(last, 'From')).name : '',
+    projectId: null,
+    url: `${APP_URL}/mail#mail-${thread.id}`,
+    target: { threadId: thread.id },
+    externalId: `gmail:${thread.id}`,
+    messages: [],
+    draft: '',
+    draftEdited: false,
+    reason: `Stil gearchiveerd: ${note}.`,
+    approvedAt: null,
+    sentAt: null,
+    createdAt: stamp,
+    ...closing('quiet', `stil opgeruimd: ${note}`, stamp),
+    updatedAt: stamp,
+  }
 }
 
 /** Staat jouw adres bij Aan (dus niet alleen in cc)? */

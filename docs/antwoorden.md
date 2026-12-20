@@ -85,6 +85,16 @@ Sinds 2026-11-26 zoekt dezelfde taak eerst zelf naar nieuwe gesprekken in **Slac
 
 **Claude keurt nooit goed.** Claude kan alleen kaarten als `open` aanleveren; goedkeuren kan alleen de app (Firestore-schrijfactie van de ingelogde gebruiker), en `/send` weigert elk token dat geen ID-token is. Claude verstuurt alleen wat Nino met het vinkje goedkeurde (Teams/Slack, via de wachter), precies zoals hij het goedkeurde.
 
+## Regels en stijl (sinds 2026-12-20, mailronde fase 3)
+
+Pagina `/antwoorden/regels` (`src/views/replies/Rules.tsx`, logica in `src/data/replyRules.ts`), link rechtsboven op Antwoorden met een teller voor wat te beslissen is.
+
+- **Opslag:** `users/{uid}/replyRules` (`ReplyRule`: `kind` rule/lesson/quiet, `status` active/proposed/rejected) en `users/{uid}/replyLog` (`ReplyLogEntry`, de app luistert naar de laatste 8 weken).
+- **Meting:** bij versturen (Teams/Slack: bij goedkeuren) schrijft `approveReply` een regel in het logboek: was er een concept van Claude (`Reply.claudeDraft`, gezet door `mergeReply`) en ging dat ongewijzigd weg (op spaties na)? Doorsturen telt niet mee. De pagina toont per week welk deel ongewijzigd ging.
+- **Claude (MCP):** `list_reply_rules` (vóór elk concept), `list_reply_log` (met `editedOnly`) en `save_reply_lessons`. Een les geldt meteen (Nino kan "Klopt niet" zeggen), een voorstel pas na zijn Ja. Dezelfde tekst wordt overgeslagen. Zie `/chats-ophalen` › "Leren van aanpassingen"; de uurtaak doet dat om 16:05. Het stijlprofiel zelf blijft in de skill `tone-of-voice`, die de regels ook leest.
+- **Stil archiveren:** per soort (nieuwsbrieven, bezorgmeldingen, meldingen van apps) een schakelaar, standaard uit (doc `quiet-<soort>`). Staat er een aan, dan haalt de scan (`archiveQuiet` in `replyScan.ts`, herkenning `quietKind` in `mailScan.ts`) zulke threads uit de inbox, hooguit 30 per ronde, alleen mail die binnenkwam na het aanzetten, en zet er een dichte kaart voor neer (`closedBy: 'quiet'`). In het paneel staat die met **Terug in je inbox** (`restoreQuiet`). Nooit: een thread waarin een mens schrijft of jij, mail met een ster, uitnodigingen, deel-meldingen, facturen en betalingen, beveiliging en inloggen, storingen, en meldingen waarin iemand je noemt, iets toewijst of reageert. Een thread met al een kaart wordt nooit gearchiveerd (dus ook niet opnieuw na terugzetten).
+- **Telefoon:** filterrij schuift opzij, uitleg bovenaan weg, mailopties ingeklapt tot "Beantwoorden · aan …" (Wijzig), handtekening-voorbeeld weg, de balk Verwerk vinkjes staat net boven de tabbalk en de inspreekknop is weg zolang die balk er staat.
+
 ## Statussen
 
 `open` → (Verwerk vinkjes) → `approved` (Teams/Slack) of `sending` (mail/Chat) → `sent` | `failed`. Daarnaast `dismissed`: door Nino (`closedBy: 'me'`: geen antwoord nodig, gearchiveerd of alleen een taak) of omdat hij al antwoordde (`closedBy: 'answered'`, door de scan of door Claude met `close_replies` + `note`).

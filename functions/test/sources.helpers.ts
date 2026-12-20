@@ -31,6 +31,7 @@ export function fakeGoogle(data: FakeData = {}) {
   const posted: { space: string; text: string; thread?: string }[] = []
   const reacted: { message: string; emoji: string }[] = []
   const lookedUp: string[] = []
+  const modified: { id: string; add: string[]; remove: string[] }[] = []
   const api: GoogleApi = {
     listEvents: async () => data.events ?? [],
     insertEvent: async (e) => {
@@ -60,6 +61,11 @@ export function fakeGoogle(data: FakeData = {}) {
       if (!t) throw new Error('bestaat niet')
       return structuredClone(t)
     },
+    modifyMailThread: async (id, add, remove) => {
+      modified.push({ id, add, remove })
+      const t = (data.mail ?? []).find((x) => x.id === id)
+      for (const m of t?.messages ?? []) m.labelIds = [...(m.labelIds ?? []).filter((l) => !remove.includes(l)), ...add]
+    },
   }
   const conn: GoogleConnection = {
     uid: UID,
@@ -70,7 +76,7 @@ export function fakeGoogle(data: FakeData = {}) {
     connectedAt: '2026-11-01T00:00:00.000Z',
   }
   const google = { connection: async () => conn, api: async () => api } as unknown as GoogleService
-  return { google, api, conn, inserted, deleted, posted, reacted, lookedUp }
+  return { google, api, conn, inserted, deleted, posted, reacted, lookedUp, modified }
 }
 
 export function scanSetup(data: FakeData = {}, opts: Parameters<typeof setup>[0] = {}) {

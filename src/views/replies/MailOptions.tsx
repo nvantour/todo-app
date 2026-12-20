@@ -124,8 +124,19 @@ const kb = (n: number) => (n > 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)} MB
 
 /** Boven het tekstvak: soort antwoord, Aan, Cc/Bcc en onderwerp. */
 export function MailOptionsHead({ c, id, disabled }: { c: MailCompose; id: string; disabled?: boolean }) {
+  // Op de telefoon ingeklapt tot één regel: je tikt daar alleen je keuze. Doorsturen zonder adres staat open.
+  const [open, setOpen] = useState(false)
+  const needsTo = c.mode === 'fwd' && !c.to.trim()
+  const modeLabel = MODES.find(([m]) => m === c.mode)?.[1] ?? ''
   return (
-    <div className="mailopts">
+    <div className={`mailopts${open || needsTo ? ' is-open' : ''}`}>
+      <button className="mailopts__summary" onClick={() => setOpen((o) => !o)} aria-expanded={open || needsTo}>
+        <span>
+          {modeLabel}
+          {c.to.trim() ? ` · aan ${c.to}` : ''}
+        </span>
+        <span className="mailopts__change">{open ? 'Klaar' : 'Wijzig'}</span>
+      </button>
       <div className="seg mailopts__mode" role="group" aria-label="Soort antwoord">
         {MODES.map(([m, label]) => (
           <button key={m} className={c.mode === m ? 'is-on' : ''} aria-pressed={c.mode === m} disabled={disabled} onClick={() => c.setMode(m)}>

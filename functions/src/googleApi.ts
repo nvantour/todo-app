@@ -123,6 +123,8 @@ export interface GoogleApi {
   listMailThreads(query: string, max: number): Promise<string[]>
   /** Eén mail-thread: `metadata` = alleen kopregels en labels, `full` = met de tekst. */
   getMailThread(id: string, format: 'metadata' | 'full'): Promise<GmailThread>
+  /** Labels van een mail-thread aanpassen (bijvoorbeeld INBOX eraf = archiveren). */
+  modifyMailThread(id: string, add: string[], remove: string[]): Promise<void>
 }
 
 const MAX_PAGES = 10
@@ -225,6 +227,9 @@ export function createGoogleApi(accessToken: string, fetchImpl: Fetch = fetch): 
       u.searchParams.set('format', format)
       if (format === 'metadata') for (const h of MAIL_SCAN_HEADERS) u.searchParams.append('metadataHeaders', h)
       return call<GmailThread>(u.toString())
+    },
+    modifyMailThread: async (id, add, remove) => {
+      await call(`${GMAIL}/threads/${encodeURIComponent(id)}/modify`, { method: 'POST', body: JSON.stringify({ addLabelIds: add, removeLabelIds: remove }) })
     },
   }
 }

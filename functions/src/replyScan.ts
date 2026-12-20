@@ -2,14 +2,16 @@
 // Leest Google Chat en je mail (waar ook de meldingsmails van Teams en Slack in staan) en zet per gesprek
 // een kaart op de tab Antwoorden, zonder conceptantwoord. Verstuurt nooit iets.
 // Een kaart verdwijnt vanzelf zodra jij in dat gesprek hebt gereageerd.
+import { randomUUID } from 'node:crypto'
 import { closing, type IncomingReply } from '../../src/data/replies'
-import type { Reply } from '../../src/model/types'
+import { QUIET_KINDS, quietRule } from '../../src/data/replyRules'
+import type { QuietKind, Reply } from '../../src/model/types'
 import type { ScanDeps, ScanResult } from './calendarScan'
 import { CHAT_DAYS, chatAnswered, chatCards, lastOtherAt, pool, readChats, readForOpenCards, readMyReactions, type MyReactions, type SpaceMessages } from './chatScan'
 import { HttpError } from './errors'
 import { hasChat, hasMail } from './google'
 import type { GmailThread, GoogleApi } from './googleApi'
-import { MAIL_DAYS, MAIL_QUERY, MAX_MAIL_THREADS, NOTICE_DAYS, SENT_QUERY, followUpCandidate, followUpCard, liveMessages, mailAnswered, mailCard, mergeNotices, noticeCards, pendingMessage, triageThread } from './mailScan'
+import { MAIL_DAYS, MAIL_QUERY, MAX_MAIL_THREADS, NOTICE_DAYS, SENT_QUERY, followUpCandidate, followUpCard, liveMessages, mailAnswered, mailCard, mergeNotices, noticeCards, pendingMessage, quietCard, quietKind, triageThread } from './mailScan'
 import type { Repo } from './repo'
 
 const DAY = 86_400_000
@@ -26,6 +28,44 @@ export interface ReplyScanResult extends ScanResult {
   channels: Record<'gchat' | 'mail' | 'teams' | 'slack', number>
   /** Een deel van de scan lukte niet (bijvoorbeeld mail wel, chat niet). */
   warning?: string
+  /** Stil gearchiveerd in Gmail (Regels en stijl). */
+  quiet?: number
+}
+
+/** Hooguit zoveel threads per ronde stil archiveren. */
+const MAX_QUIET = 30
+
+/**
+ * Stil archiveren: alleen de soorten die Nino in Regels en stijl aanzette, en alleen mail die daarna binnenkwam.
+ * Per thread komt er een dichte kaart (paneel "stil opgeruimd", met Terug in je inbox); een thread met al een
+ * kaart wordt nooit gearchiveerd, dus ook niet opnieuw na terugzetten.
+ */
+async function archiveQuiet(repo: Repo, uid: string, api: GoogleApi, mail: MailRead, before: Reply[], me: string, stamp: string, onError?: (e: unknown) => void): Promise<number> {
+  const rules = await repo.listReplyRules(uid)
+  const since = new Map<QuietKind, number>()
+  for (const q of QUIET_KINDS) {
+    const r = quietRule(rules, q.kind)
+    if (r?.status === 'active') since.set(q.kind, Date.parse(r.updatedAt))
+  }
+  if (!since.size) return 0
+  const known = new Set(before.filter((r) => r.channel === 'mail').map((r) => r.externalId))
+  let done = 0
+  for (const th of mail.threads.values()) {
+    if (done >= MAX_QUIET) break
+    if (known.has(`gmail:${th.id}`)) continue
+    const kind = quietKind(th, me)
+    const from = kind ? since.get(kind) : undefined
+    if (!kind || from === undefined || quietKind(th, me, from) !== kind) continue
+    try {
+      await api.modifyMailThread(th.id, [], ['INBOX'])
+    } catch (e) {
+      onError?.(e)
+      continue
+    }
+    await repo.saveReply(uid, quietCard(th, kind, randomUUID(), stamp))
+    done++
+  }
+  return done
 }
 
 interface MailRead {
@@ -281,6 +321,15 @@ export async function runReplyScan(deps: ScanDeps, uid: string): Promise<ReplySc
     const counts = inputs.length ? await service.saveReplies(uid, inputs) : { created: 0, updated: 0, reopened: 0, closed: 0, skipped: 0 }
     const touched = new Set(inputs.map((c) => `${c.channel}|${c.externalId}`))
     const closed = await closeAnswered(repo, uid, api, { before, touched, chat: chatCheck, myReactions, mail, meId: conn.googleId, meEmail: conn.email, stamp }, deps.onError)
+    let quiet = 0
+    if (mail) {
+      try {
+        quiet = await archiveQuiet(repo, uid, api, mail, await repo.listReplies(uid), conn.email, stamp, deps.onError)
+      } catch (e) {
+        deps.onError?.(e)
+        problems.push(`Stil archiveren: ${message(e)}`)
+      }
+    }
     await dismissOldChatSuggestions(repo, uid)
 
     const created = counts.created + counts.reopened
@@ -288,7 +337,7 @@ export async function runReplyScan(deps: ScanDeps, uid: string): Promise<ReplySc
     for (const c of cards) if (c.channel in channels) channels[c.channel as keyof typeof channels]++
     const warning = problems.length ? problems.join(' ') : undefined
     await repo.saveState(uid, { lastChatScan: { at: stamp, found: cards.length, created, ...(warning ? { error: warning } : {}) } })
-    return { found: cards.length, created, duplicates: cards.length - created, closed, channels, ...(warning ? { warning } : {}) }
+    return { found: cards.length, created, duplicates: cards.length - created, closed, channels, ...(quiet ? { quiet } : {}), ...(warning ? { warning } : {}) }
   } catch (e) {
     await repo.saveState(uid, { lastChatScan: { at: stamp, found: 0, created: 0, error: e instanceof HttpError ? e.message : 'De scan is mislukt.' } }).catch(() => undefined)
     throw e

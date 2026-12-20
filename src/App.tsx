@@ -11,6 +11,7 @@ import { TodayView } from './views/TodayView'
 import { MeetingsView } from './views/ComingSoonView'
 import { MailView } from './views/MailView'
 import { RepliesView } from './views/RepliesView'
+import { ReplyRulesView } from './views/replies/Rules'
 import { TasksView } from './views/TasksView'
 import { ClientsView } from './views/ClientsView'
 import { DiscussionsView } from './views/DiscussionsView'
@@ -51,6 +52,7 @@ function AppRoutes({ status }: { status: ReturnType<typeof useConnection>['statu
         <Route path="/meetings" element={<MeetingsView />} />
         <Route path="/mail" element={<MailView />} />
         <Route path="/antwoorden" element={<RepliesView />} />
+        <Route path="/antwoorden/regels" element={<ReplyRulesView />} />
         <Route path="/antwoorden/:id" element={<RepliesView />} />
         {/* oude tab: voorstellen staan nu in een pop-up (oude links blijven werken) */}
         <Route path="/voorstellen" element={<OpenSuggestions />} />

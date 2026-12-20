@@ -1,5 +1,5 @@
-import { collection, connectFirestoreEmulator, deleteDoc, doc, getFirestore, initializeFirestore, onSnapshot, persistentLocalCache, persistentMultipleTabManager, setDoc, updateDoc, writeBatch } from 'firebase/firestore'
-import type { Firestore } from 'firebase/firestore'
+import { collection, connectFirestoreEmulator, deleteDoc, doc, getFirestore, initializeFirestore, onSnapshot, persistentLocalCache, persistentMultipleTabManager, query, setDoc, updateDoc, where, writeBatch } from 'firebase/firestore'
+import type { Firestore, QueryConstraint } from 'firebase/firestore'
 import type { AppData, Todo } from '../model/types'
 import { detectProject } from '../lib/detect'
 import type { Store } from './store'
@@ -7,6 +7,7 @@ import { buildDiscussion, buildProject, buildRule, buildTodo, normalizeDiscussio
 import { seedProjects } from './seed'
 import { normalizeStatus } from './board'
 import { normalizeReply } from './replies'
+import { LOG_WEEKS, normalizeLogEntry, normalizeReplyRule } from './replyRules'
 import { getFirebaseApp } from './session'
 
 export interface FirestoreStore extends Store {
@@ -42,7 +43,7 @@ export function createFirestoreStore(uid: string): FirestoreStore {
   const col = (name: keyof AppData) => collection(firestore, 'users', uid, name)
   const ref = (name: keyof AppData, id: string) => doc(firestore, 'users', uid, name, id)
 
-  let data: AppData = { todos: [], projects: [], labels: [], suggestions: [], calendarRules: [], discussions: [], statuses: [], replies: [] }
+  let data: AppData = { todos: [], projects: [], labels: [], suggestions: [], calendarRules: [], discussions: [], statuses: [], replies: [], replyRules: [], replyLog: [] }
   /** Voorstellen waar je net op klikte (vinkje of kruisje); tegen dubbelklikken. */
   const deciding = new Set<string>()
   const listeners = new Set<() => void>()
@@ -53,9 +54,9 @@ export function createFirestoreStore(uid: string): FirestoreStore {
   // offline met een lege cache? Na 3 seconden toch openen (met wat er is)
   const timer = window.setTimeout(resolveReady, 3000)
 
-  function listen<K extends keyof AppData>(name: K, map: (id: string, raw: Record<string, unknown>) => AppData[K][number]) {
+  function listen<K extends keyof AppData>(name: K, map: (id: string, raw: Record<string, unknown>) => AppData[K][number], filter?: QueryConstraint) {
     return onSnapshot(
-      col(name),
+      filter ? query(col(name), filter) : col(name),
       // metadata mee: zo merken we ook dat de server bevestigt dat een lijst leeg is (nodig voor de eerste login)
       { includeMetadataChanges: true },
       (snap) => {
@@ -85,7 +86,7 @@ export function createFirestoreStore(uid: string): FirestoreStore {
   }
 
   // aantal lijsten waar we op wachten voordat de app opent
-  const LISTS = 8
+  const LISTS = 10
   const unsubs = [
     listen('todos', normalizeTodo),
     listen('projects', normalizeProject),
@@ -95,6 +96,9 @@ export function createFirestoreStore(uid: string): FirestoreStore {
     listen('discussions', normalizeDiscussion),
     listen('statuses', normalizeStatus),
     listen('replies', normalizeReply),
+    listen('replyRules', normalizeReplyRule),
+    // het logboek alleen van de laatste weken (voor de meting)
+    listen('replyLog', normalizeLogEntry, where('at', '>=', new Date(Date.now() - LOG_WEEKS * 7 * 86_400_000).toISOString())),
   ]
 
   const nextOrder = () => Math.max(0, ...data.todos.map((t) => t.order)) + 1
@@ -204,6 +208,12 @@ export function createFirestoreStore(uid: string): FirestoreStore {
       const { id: _ignored, ...rest } = patch
       void _ignored
       updateDoc(ref('replies', id), { ...rest, updatedAt: nowISO() }).catch(fail('antwoord'))
+    },
+    saveReplyRule(rule) {
+      setDoc(ref('replyRules', rule.id), rule).catch(fail('regel'))
+    },
+    logReply(entry) {
+      setDoc(ref('replyLog', entry.id), entry).catch(fail('logboek'))
     },
   }
 }
