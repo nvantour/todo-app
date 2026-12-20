@@ -32,6 +32,8 @@ export function fakeGoogle(data: FakeData = {}) {
   const reacted: { message: string; emoji: string }[] = []
   const lookedUp: string[] = []
   const modified: { id: string; add: string[]; remove: string[] }[] = []
+  const between: { space: string; afterISO: string; beforeISO: string; thread?: string }[] = []
+  const memberLookups: string[] = []
   const api: GoogleApi = {
     listEvents: async () => data.events ?? [],
     insertEvent: async (e) => {
@@ -44,7 +46,17 @@ export function fakeGoogle(data: FakeData = {}) {
       if (data.failMessages) throw new Error('stuk')
       return data.messages?.[space] ?? []
     },
-    listMembers: async (space) => data.members?.[space] ?? [],
+    listMessagesBetween: async (space, afterISO, beforeISO, thread) => {
+      between.push({ space, afterISO, beforeISO, thread })
+      return (data.messages?.[space] ?? []).filter((m) => {
+        const at = Date.parse(m.createTime ?? '')
+        return at > Date.parse(afterISO) && at < Date.parse(beforeISO) && (!thread || m.thread?.name === thread)
+      })
+    },
+    listMembers: async (space) => {
+      memberLookups.push(space)
+      return data.members?.[space] ?? []
+    },
     createMessage: async (space, text, thread) => {
       posted.push({ space, text, thread })
       return { name: `${space}/messages/m${posted.length}` }
@@ -76,7 +88,7 @@ export function fakeGoogle(data: FakeData = {}) {
     connectedAt: '2026-11-01T00:00:00.000Z',
   }
   const google = { connection: async () => conn, api: async () => api } as unknown as GoogleService
-  return { google, api, conn, inserted, deleted, posted, reacted, lookedUp, modified }
+  return { google, api, conn, inserted, deleted, posted, reacted, lookedUp, modified, between, memberLookups }
 }
 
 export function scanSetup(data: FakeData = {}, opts: Parameters<typeof setup>[0] = {}) {

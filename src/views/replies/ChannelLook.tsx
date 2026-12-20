@@ -117,7 +117,20 @@ const clock = (iso: string | null) => {
 }
 
 /** De berichten van een chatgesprek in de stijl van de tool (Google Chat, Slack, Teams, Airtable). */
-export function ChatThread({ reply, messages, more, onReacted }: { reply: Reply; messages: ReplyMessage[]; more: ReactNode; onReacted: (emoji: string) => void }) {
+export function ChatThread({
+  reply,
+  messages,
+  more,
+  onReacted,
+  readOnlyFirst = 0,
+}: {
+  reply: Reply
+  messages: ReplyMessage[]
+  more: ReactNode
+  onReacted: (emoji: string) => void
+  /** Zoveel berichten vooraan zijn teruggelezen (niet van de kaart): daar zet je geen emoji op. */
+  readOnlyFirst?: number
+}) {
   return (
     <div className={`reply__thread is-chat is-${reply.channel}`} aria-label={`Gesprek in ${CHANNEL_NAME[reply.channel]}`}>
       {reply.channel === 'airtable' && <div className="cthread__head">Reacties</div>}
@@ -138,7 +151,7 @@ export function ChatThread({ reply, messages, more, onReacted }: { reply: Reply;
                 </div>
               )}
               <div className="cmsg__text">{withMentions(m.text)}</div>
-              <Reactions reply={reply} message={m} onReacted={onReacted} />
+              <Reactions reply={reply} message={m} onReacted={onReacted} readOnly={i < readOnlyFirst} />
             </div>
           </div>
         )

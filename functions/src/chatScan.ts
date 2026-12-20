@@ -2,7 +2,7 @@
 // Vaste herkenning, geen AI. replyScan.ts zet de vondsten als kaart op de tab Antwoorden.
 import type { IncomingReply } from '../../src/data/replies'
 import type { Reply, ReplyMessage, ReplyReaction } from '../../src/model/types'
-import { HttpError } from './errors'
+import { HttpError, badRequest } from './errors'
 import type { ChatEmoji, ChatMessage, ChatSpace, ChatUser, GoogleApi } from './googleApi'
 
 /** Hoeveel dagen terug we kijken. */
@@ -299,6 +299,71 @@ export async function chatCards(api: GoogleApi, data: SpaceMessages[], meId: str
           : `${who} noemde je in ${c.space.displayName ?? 'een gesprek'}; je hebt nog niet gereageerd.`,
     }
   })
+}
+
+/** Hoeveel eerdere berichten het paneel per keer ophaalt. */
+export const OLDER_PAGE = 20
+/** Hoe ver terug we zoeken, in stappen: eerst twee weken, dan drie maanden, dan twee jaar. */
+const OLDER_STEPS_DAYS = [14, 90, 730]
+const DAY_MS = 86_400_000
+const SPACE_NAME = /^spaces\/[A-Za-z0-9_-]+$/
+const THREAD_NAME = /^spaces\/[A-Za-z0-9_-]+\/threads\/[A-Za-z0-9_.-]+$/
+
+export interface OlderMessages {
+  /** Hooguit `OLDER_PAGE` berichten van vlak voor `before`, oudste eerst. */
+  messages: ReplyMessage[]
+  /** Is er daarvoor nog meer? */
+  more: boolean
+}
+
+/**
+ * De berichten van één Chat-gesprek van vlak vóór `beforeISO`, voor het paneel in de app ("Eerdere berichten laden").
+ * Alleen lezen; er wordt niets opgeslagen. Een kaart voor een thread leest alleen die thread, anders de hele space.
+ * We vragen een tijdvak op dat stap voor stap groter wordt en nemen daaruit de laatste berichten: zo hangt het
+ * niet af van de sorteervolgorde van Google.
+ */
+export async function olderChatMessages(
+  api: GoogleApi,
+  target: { space?: string; thread?: string },
+  beforeISO: string,
+  meId: string,
+  onError?: (e: unknown) => void,
+): Promise<OlderMessages> {
+  const { space, thread } = target
+  const before = Date.parse(beforeISO)
+  if (!space || !SPACE_NAME.test(space)) throw badRequest('Onbekend in welke space dit gesprek staat.', 'no_target')
+  if (thread && (!THREAD_NAME.test(thread) || !thread.startsWith(`${space}/threads/`))) throw badRequest('Deze thread hoort niet bij dit gesprek.', 'no_target')
+  if (!before) throw badRequest('Geef mee vanaf welk bericht je terug wilt lezen (before).')
+
+  let found: ChatMessage[] = []
+  // De bovengrens telt niet mee; het bericht op `before` zelf staat al in de app.
+  let hi = before
+  let reachedEnd = false
+  for (const [i, days] of OLDER_STEPS_DAYS.entries()) {
+    const lo = before - days * DAY_MS
+    const batch = live(await api.listMessagesBetween(space, new Date(lo).toISOString(), new Date(hi).toISOString(), thread))
+    found = [...batch, ...found]
+    // Het volgende, oudere tijdvak sluit hier precies op aan (de ondergrens telt ook niet mee).
+    hi = lo + 1
+    reachedEnd = i === OLDER_STEPS_DAYS.length - 1
+    if (found.length >= OLDER_PAGE) break
+  }
+  const shown = found.slice(-OLDER_PAGE)
+  const names = shown.some((m) => !m.sender?.displayName) ? await memberNames(api, [space], onError) : new Map<string, string>()
+  const me = `users/${meId}`
+  return {
+    messages: shown.map(
+      (m): ReplyMessage => ({
+        author: m.sender?.displayName ?? names.get(`${space}|${m.sender?.name}`) ?? 'Onbekend',
+        text: (m.text ?? '').slice(0, MAX_TEXT),
+        at: toIso(m.createTime),
+        ...(m.sender?.name === me ? { mine: true } : {}),
+        id: m.name,
+        reactions: chatReactions(m),
+      }),
+    ),
+    more: found.length > OLDER_PAGE || !reachedEnd,
+  }
 }
 
 /** Wanneer de ander voor het laatst iets zei op deze kaart (ms); zonder tijden: wanneer de kaart is gemaakt. */

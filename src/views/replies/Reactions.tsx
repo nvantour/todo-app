@@ -8,10 +8,11 @@ import { forgetReaction, reactToMessage } from '../../data/sendReply'
  * De emoji onder een chatbericht (Google Chat, Teams, Slack), met een knop om er zelf een te zetten.
  * Klik op een emoji van een ander = dezelfde erbij zetten. Een mislukte emoji opnieuw aanklikken = opnieuw proberen.
  */
-export function Reactions({ reply, message, onReacted }: { reply: Reply; message: ReplyMessage; onReacted: (emoji: string) => void }) {
+export function Reactions({ reply, message, onReacted, readOnly }: { reply: Reply; message: ReplyMessage; onReacted: (emoji: string) => void; readOnly?: boolean }) {
   const [open, setOpen] = useState(false)
   const wrap = useRef<HTMLDivElement>(null)
-  const can = canReact(reply, message)
+  // Een teruggelezen bericht staat niet op de kaart: de emoji erop zijn te zien, er zelf een zetten kan daar niet.
+  const can = !readOnly && canReact(reply, message)
   const shown = shownReactions(reply, message)
 
   // Kiezer dicht bij klik ernaast of Escape.

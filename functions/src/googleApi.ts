@@ -111,6 +111,11 @@ export interface GoogleApi {
   listSpaces(): Promise<ChatSpace[]>
   /** Berichten van een space sinds `afterISO`, oudste eerst. */
   listMessages(space: string, afterISO: string): Promise<ChatMessage[]>
+  /**
+   * Berichten van een space tussen twee tijdstippen (beide grenzen tellen niet mee), oudste eerst.
+   * Met `thread` (`spaces/X/threads/Y`) alleen de berichten van die thread.
+   */
+  listMessagesBetween(space: string, afterISO: string, beforeISO: string, thread?: string): Promise<ChatMessage[]>
   /** Leden van een space (voor namen). */
   listMembers(space: string): Promise<ChatUser[]>
   /** Bericht plaatsen als de gebruiker; met `thread` als antwoord in die thread. */
@@ -176,6 +181,14 @@ export function createGoogleApi(accessToken: string, fetchImpl: Fetch = fetch): 
 
     listMessages: (space, afterISO) =>
       paged<ChatMessage>(`${CHAT}/${space}/messages`, { pageSize: '1000', filter: `createTime > "${afterISO}"` }, 'messages'),
+
+    // Filter volgens de documentatie van spaces.messages.list: tijden tussen aanhalingstekens, de thread zonder.
+    listMessagesBetween: (space, afterISO, beforeISO, thread) =>
+      paged<ChatMessage>(
+        `${CHAT}/${space}/messages`,
+        { pageSize: '1000', filter: `createTime > "${afterISO}" AND createTime < "${beforeISO}"${thread ? ` AND thread.name = ${thread}` : ''}` },
+        'messages',
+      ),
 
     createMessage: (space, text, thread) => {
       const u = new URL(`${CHAT}/${space}/messages`)

@@ -1,4 +1,5 @@
 import { HttpError } from './errors'
+import { olderChatMessages, type OlderMessages } from './chatScan'
 import { createGoogleApi, type GoogleApi } from './googleApi'
 import {
   GOOGLE_SCOPES,
@@ -185,6 +186,13 @@ export class GoogleService {
     const conn = await this.connection(uid)
     if (!hasChatReact(conn)) throw new HttpError(409, 'google_chat_react_scope', 'Emoji zetten in Google Chat is nog niet toegestaan. Koppel Google opnieuw in Instellingen.')
     await (await this.api(uid)).createReaction(message, emoji)
+  }
+
+  /** Eerdere berichten van een Chat-gesprek teruglezen voor het paneel in de app. Alleen lezen, niets wordt opgeslagen. */
+  async olderChat(uid: string, target: { space?: string; thread?: string }, beforeISO: string): Promise<OlderMessages> {
+    const conn = await this.connection(uid)
+    if (!hasChat(conn)) throw new HttpError(409, 'google_chat_scope', 'Google Chat lezen is nog niet toegestaan. Koppel Google opnieuw in Instellingen.')
+    return olderChatMessages(await this.api(uid), target, beforeISO, conn.googleId)
   }
 
   async api(uid: string): Promise<GoogleApi> {

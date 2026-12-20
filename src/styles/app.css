@@ -4341,6 +4341,25 @@ body.is-talk-dragging * {
   font-size: 12.5px;
 }
 
+.reply-panel__load {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  margin: 12px 0 2px;
+}
+
+.reply-panel__load p {
+  margin: 0;
+  color: var(--ink-3);
+  font-size: 12.5px;
+  text-align: center;
+}
+
+.reply-panel__load p.is-error {
+  color: var(--danger);
+}
+
 /* Laptop en breder: de lijst maakt ruimte, zodat je kaart en gesprek naast elkaar ziet. Smaller dan dat ligt het
    paneel over de lijst (en op een telefoon over het hele scherm). */
 @media (min-width: 961px) {

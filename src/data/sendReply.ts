@@ -1,4 +1,5 @@
 import type { Reply, ReplyCompose, ReplyMessage } from '../model/types'
+import { sampleOlder, type OlderMessages } from './chatOlder'
 import type { OutgoingFile } from '../mail/mail'
 import { store } from './store'
 import { ServerError, apiCall, hasServer } from './server'
@@ -154,6 +155,22 @@ export async function reactToMessage(reply: Reply, message: ReplyMessage, emoji:
     finish('sent')
   } catch (e) {
     finish('failed', e instanceof Error ? e.message : 'Emoji zetten mislukt.')
+  }
+}
+
+/**
+ * De berichten van een Google Chat-gesprek van vlak vóór `beforeISO`, voor "Eerdere berichten laden" in het paneel.
+ * Alleen lezen: de server haalt ze op dat moment uit Google Chat en er wordt niets opgeslagen.
+ */
+export async function loadOlderChat(reply: Reply, beforeISO: string): Promise<OlderMessages> {
+  // Testmodus zonder server: voorbeeldberichten, zodat het paneel te testen is.
+  if (!hasServer()) return sampleOlder(reply, beforeISO)
+  try {
+    return await apiCall<OlderMessages>(`/replies/${encodeURIComponent(reply.id)}/older?before=${encodeURIComponent(beforeISO)}`)
+  } catch (e) {
+    // Een server van vóór deze functie kent het adres nog niet.
+    if (e instanceof ServerError && e.status === 405) throw new Error('Verder terug lezen werkt pas als de server is bijgewerkt.')
+    throw e
   }
 }
 

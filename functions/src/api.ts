@@ -289,6 +289,7 @@ const list = (v: string | undefined) => (v ? v.split(',').map((x) => x.trim()).f
  * - POST /replies/:id/result: het verzendscript meldt voortgang (sending → sent/failed).
  * - POST /replies/:id/send: Google Chat of Airtable versturen — alleen vanuit de app (vinkje), nooit met een token van Claude.
  * - POST /replies/:id/react: emoji op een Google Chat-bericht — alleen vanuit de app.
+ * - GET /replies/:id/older?before=<ISO>: eerdere berichten van een Google Chat-gesprek teruglezen — alleen vanuit de app; niets wordt opgeslagen.
  * - POST /replies/:id/action: de actie op de kaart uitvoeren in Airtable — alleen vanuit de app (vinkje), nooit met een token van Claude.
  * - GET /reactions?status=queued&channel=teams,slack: het verzendscript haalt de emoji-wachtrij op.
  * - POST /replies/:id/reactions/:rid/result: het verzendscript meldt voortgang van een emoji.
@@ -324,6 +325,14 @@ async function replies(req: ApiRequest, method: string, path: string, auth: Auth
     const g = need(deps.google, 'Koppelen met Google is nog niet ingesteld op de server.')
     await g.reactChat(auth.uid, messageId, emoji)
     return json(200, { reacted: true })
+  }
+  const older = /^\/replies\/([^/]+)\/older$/.exec(path)
+  if (older && method === 'GET') {
+    if (auth.via !== 'idToken') throw new HttpError(403, 'forbidden', 'Een gesprek teruglezen kan alleen vanuit de app zelf.')
+    const reply = await service.getReply(auth.uid, decodeURIComponent(older[1]))
+    if (reply.channel !== 'gchat') throw badRequest('Teruglezen kan alleen bij Google Chat.', 'wrong_channel')
+    const g = need(deps.google, 'Koppelen met Google is nog niet ingesteld op de server.')
+    return json(200, await g.olderChat(auth.uid, { space: reply.target.space, thread: reply.target.thread }, req.query.before ?? ''))
   }
   const result = /^\/replies\/([^/]+)\/result$/.exec(path)
   if (result && method === 'POST') {
