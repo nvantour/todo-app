@@ -8,7 +8,8 @@ import { rawMessage } from './gmail/api';
 import { checkAccess, connectGoogle, type MailAccess } from './gmail/auth';
 import { draftFor, emptyDraft, outgoing, stripQuote, type Draft, type Mode } from './compose';
 import {
-  MAX_SEND_BYTES, getVacation, setVacation, createDraft, createLabel, deleteDraft, getAttachment, updateDraft, getSignature, getThread, listLabels,
+  MAX_SEND_BYTES, getVacation, setVacation, createDraft, createLabel, deleteDraft, getAttachment, updateDraft, getSignature, listLabels,
+  cachedLabels, cachedList, cachedThread, dropFromList, forget, loadThread, prefetchThread,
   inInbox, labelCounts, listThreads, LoginNeeded, markRead, markUnread, send, setInInbox, setLabel,
   setSaved, setSpam, setTrash, createRule, createRules, deleteRule, groupRules, listForwardAddresses, listRules, parseAddresses, ruleProblem,
   sameRule, splitForward, toggleAddress, ensureAcceptedRule, cleanAccepted, ACCEPTED_QUERY, loadContacts,
@@ -72,6 +73,13 @@ const RULES = 'RULES';    // breed scherm zonder lijst: de Gmail-filters
 const SETTINGS = 'SETTINGS';  // breed scherm: afwezigheidsmelding
 const SCHEDULED = 'SCHEDULED';  // staat op de server, niet in Gmail
 const WIDE = (v: string) => v === SETTINGS;
+
+/** Laatst gebruikte account: de lijst van de vorige keer staat er dan al terwijl we de toegang nakijken. */
+const ACCOUNT_KEY = 'mail:account';
+function lastAccount() { try { return localStorage.getItem(ACCOUNT_KEY); } catch { return null; } }
+function setLastAccount(email: string | null) {
+  try { if (email) localStorage.setItem(ACCOUNT_KEY, email); else localStorage.removeItem(ACCOUNT_KEY); } catch { /* alleen voor nu */ }
+}
 
 const UNREAD_KEY = 'mail:new-unread-only';
 function savedUnreadOnly() {
@@ -180,6 +188,45 @@ function drawList() {
   list.scrollTop = top;
 }
 
+/*
+ * Acties (Klaar, prullenbak, map) staan meteen op het scherm en gaan daarna pas naar Gmail. Tot Gmail klaar is
+ * geeft het nog de oude stand terug. `leaving` houdt bij welke threads al uit welke lijst zijn, zodat ze niet
+ * terugspringen; `changes` laat een stille verversing die tijdens een actie liep vervallen.
+ */
+const leaving = new Set<string>();
+const leaveKey = (list: string, id: string) => `${list} ${id}`;
+let changes = 0, changing = 0;
+function track<T>(p: Promise<T>): Promise<T> {
+  changes++; changing++;
+  return p.finally(() => { changes++; changing--; });
+}
+
+/** Lijst uit Gmail, zonder de threads die net zijn afgehandeld. */
+async function fetchList(account: string, q: ListQuery, low = false): Promise<ThreadSummary[]> {
+  const list = JSON.stringify(q), atStart = new Set(leaving);
+  const threads = await listThreads(account, q, { low });
+  const gone = threads.filter((t) => atStart.has(leaveKey(list, t.id)) || leaving.has(leaveKey(list, t.id))).map((t) => t.id);
+  if (!gone.length) return threads;
+  dropFromList(account, q, gone);
+  return threads.filter((t) => !gone.includes(t.id));
+}
+
+/** De lijst van de vorige keer, om meteen iets te tonen. */
+function knownList(account: string): ThreadSummary[] {
+  const q = query(), list = JSON.stringify(q);
+  return cachedList(account, q).filter((t) => !leaving.has(leaveKey(list, t.id)) && (q.q !== 'is:unread' || t.unread));
+}
+
+/** Alvast ophalen wat waarschijnlijk zo geopend wordt: de mails rond de open mail en de bovenste van de lijst. */
+function warm() {
+  const saveData = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData;
+  if (!S.account || document.hidden || saveData || !liveList()) return;
+  const account = S.account, i = S.threads.findIndex((t) => t.id === S.open);
+  const near = i < 0 ? [] : [S.threads[i + 1], S.threads[i + 2], S.threads[i - 1]];
+  const ids = new Set([...near, ...S.threads.slice(0, narrow() ? 4 : 10)].flatMap((t) => (t && t.id !== S.open ? [t.id] : [])));
+  ids.forEach((id) => prefetchThread(account, id));
+}
+
 /**
  * De lijst laten meelopen met Gmail zonder de open mail of het schrijfvenster opnieuw te tekenen.
  * Loopt elke halve minuut en zodra je terugkomt in het venster: wat je elders (telefoon, Gmail) leest,
@@ -192,12 +239,13 @@ async function refreshListQuiet(force = false) {
   const account = S.account, key = JSON.stringify(query()), before = S.threads;
   let changed = force;
   if (S.view === REMIND && !S.q) { S.threads = remindRows(account); changed = true; }
-  else if (liveList() && S.listState === 'ready' && !S.sel && !quietBusy) {
+  else if (liveList() && S.listState === 'ready' && !S.sel && !quietBusy && !changing) {
     quietBusy = true;
+    const at = changes;
     try {
-      const threads = await listThreads(account, query());
+      const threads = await fetchList(account, query(), true);
       // Intussen een andere lijst geopend of zelf iets gedaan (Klaar, prullenbak): dan is dit antwoord verouderd.
-      if (S.account !== account || JSON.stringify(query()) !== key || S.threads !== before || S.sel) return;
+      if (S.account !== account || JSON.stringify(query()) !== key || S.threads !== before || S.sel || changes !== at) return;
       if (JSON.stringify(threads) !== JSON.stringify(before)) { S.threads = threads; changed = true; }
     } catch { /* volgende keer opnieuw */ }
     finally { quietBusy = false; }
@@ -206,6 +254,7 @@ async function refreshListQuiet(force = false) {
   const nav = appEl?.querySelector('#nav');
   if (force && nav && !S.addingMap) nav.innerHTML = navHTML();
   drawList();
+  warm();
   void loadCounts();
 }
 
@@ -216,14 +265,20 @@ async function loadList() {
   if (S.view === SETTINGS && !S.q) { S.threads = []; S.listState = 'ready'; await loadRules(); return; }
   if (S.view === SCHEDULED && !S.q) { await loadScheduled(); return; }
   if (S.view === REMIND && !S.q) { S.threads = remindRows(account); S.listState = 'ready'; render(); return; }
+  if (!S.threads.length) S.threads = knownList(account);
   S.listState = 'loading'; S.error = ''; render();
   try {
-    const threads = await listThreads(account, query());
+    const threads = await fetchList(account, query());
     if (S.account !== account || JSON.stringify(query()) !== key) return;
     S.threads = threads; S.listState = 'ready';
     if (S.sel) S.sel = new Set([...S.sel].filter((id) => threads.some((t) => t.id === id)));
-  } catch (e) { fail(e); S.listState = 'error'; }
-  render();
+  } catch (e) {
+    if (S.account !== account || JSON.stringify(query()) !== key) return;
+    fail(e); S.listState = 'error';
+  }
+  // Alleen lijst en menu: de mail die je intussen las of beantwoordt blijft staan.
+  render(!!S.needLogin);
+  warm();
   void loadCounts();
 }
 
@@ -278,7 +333,7 @@ async function loadMeta() {
   else { fireDue(); if (S.view === REMIND && !S.q) loadList(); }
   if (labels.status === 'fulfilled') S.labels = labels.value;
   if (sig.status === 'fulfilled') S.sig = sig.value;
-  render();
+  render(!typing());
   void loadCounts(true);
   // Adresboek voor het aanvullen: rustig op de achtergrond, na de lijst en de tellers.
   setTimeout(() => { if (S.account === account) loadContacts(account).then((c) => { if (S.account === account) contacts = c; }).catch(() => {}); }, 4000);
@@ -331,24 +386,57 @@ const on_focusout = ((ev: Event) => {
   if ((ev.target as HTMLElement).matches?.('textarea.addr')) hideSugg();
 });
 
+/** Zet de thread in beeld, met zijn concept. Geeft het concept terug als dat nu gemaakt is. */
+function adopt(t: Thread, id: string, account: string): Draft | null {
+  S.thread = t; S.threadState = 'ready';
+  const local = S.drafts.get(id);
+  if (t.draft && !t.messages.length) return (S.compose = fromGmail(t, t.draft, account));  // los concept, nog geen thread
+  if (local && !(t.draft && !local.body.trim() && !local.gmailDraftId)) return null;
+  const made = t.draft ? fromGmail(t, t.draft, account) : draftFor(t, 'reply', account);
+  S.drafts.set(id, made);
+  return made;
+}
+
 async function openThread(id: string) {
   if (!S.account) return;
   const account = S.account;
   S.open = id; S.thread = null; S.threadState = 'loading'; S.exp = new Set(); S.error = ''; S.menu = null; S.compose = null; S.replying = null; S.addingMap = false;
   try { history.replaceState(null, '', '#mail-' + encodeURIComponent(id)); } catch { /* geen history */ }
+  // Al eens opgehaald (of vooraf klaargezet): meteen tonen en daarna nakijken of hij nog klopt.
+  const hit = cachedThread(account, id);
+  const made = hit ? adopt(hit, id, account) : null, madeAs = JSON.stringify(made);
+  const seen = () => {
+    const row = S.threads.find((x) => x.id === id);
+    if (row?.unread) { row.unread = false; track(markRead(account, id)).then(() => loadCounts(true), fail); }
+  };
+  if (hit) seen();
   pane('read'); render(); $('#read').scrollTop = 0;
   try {
-    const t = await getThread(account, id);
+    const { thread: t, fresh } = await loadThread(account, id);
     if (S.open !== id || S.account !== account) return;
-    S.thread = t; S.threadState = 'ready';
-    const local = S.drafts.get(id);
-    if (t.draft && !t.messages.length) S.compose = fromGmail(t, t.draft, account);  // los concept, nog geen thread
-    else if (t.draft && (!local || (!local.body.trim() && !local.gmailDraftId))) S.drafts.set(id, fromGmail(t, t.draft, account));
-    else if (!local) S.drafts.set(id, draftFor(t, 'reply', account));
-    const row = S.threads.find((x) => x.id === id);
-    if (row?.unread) { row.unread = false; markRead(account, id).then(() => loadCounts(true), fail); }
-  } catch (e) { fail(e); S.threadState = 'error'; }
-  render();
+    if (hit) {
+      // Zelfde inhoud, of intussen zelf iets gewijzigd: wat er staat is goed.
+      if (!fresh || JSON.stringify(t) === JSON.stringify(S.thread)) return warm();
+      if (typing()) { S.thread = t; return warm(); }
+      // Het concept hoorde bij de oude stand; is er niets aan veranderd, dan opnieuw maken.
+      if (made && JSON.stringify(made) === madeAs) {
+        if (S.compose === made) S.compose = null;
+        if (S.drafts.get(id) === made) S.drafts.delete(id);
+      }
+      const top = $('#read').scrollTop;
+      adopt(t, id, account); render(); $('#read').scrollTop = top;
+      return warm();
+    }
+    adopt(t, id, account);
+    seen();
+  } catch (e) {
+    if (S.open !== id || S.account !== account) return;
+    if (hit && !(e instanceof LoginNeeded)) return;  // de mail staat er al; volgende keer opnieuw
+    fail(e);
+    if (!hit) S.threadState = 'error';
+  }
+  render(!hit || !typing());
+  warm();
 }
 
 /** Concept uit Gmail (bijv. van Claude) als concept in de app; ontbrekende velden aangevuld zoals bij beantwoorden. */
@@ -362,9 +450,9 @@ async function refreshThread() {
   if (!S.account || !S.open) return;
   const account = S.account, id = S.open;
   try {
-    const t = await getThread(account, id);
-    if (S.open === id && S.account === account) { S.thread = t; render(); }
-  } catch (e) { fail(e); render(); }
+    const { thread: t } = await loadThread(account, id);
+    if (S.open === id && S.account === account) { S.thread = t; render(!typing()); }
+  } catch (e) { fail(e); render(!typing()); }
 }
 
 function closeThread() {
@@ -590,7 +678,7 @@ function rowsHTML() {
   let rows = '';
   if (S.needLogin) rows = reloginHTML(S.needLogin);
   else if (S.listState === 'loading' && !S.threads.length) rows = `<div class="none">${S.q ? 'Zoeken…' : 'Mail ophalen…'}</div>`;
-  else if (S.listState === 'error') rows = `<div class="none">Deze lijst kon niet laden.<br><button class="link" data-a="reload">Probeer opnieuw</button></div>`;
+  else if (S.listState === 'error' && !S.threads.length) rows = `<div class="none">Deze lijst kon niet laden.<br><button class="link" data-a="reload">Probeer opnieuw</button></div>`;
   else if (S.view === SCHEDULED && !S.q) rows = scheduledHTML();
   else { const tasks = hooks.tasks(); rows = S.threads.map((t) => itemHTML(t, tasks)).join('') || `<div class="none">${S.q ? 'Niets gevonden.' : inNewView() && S.unreadOnly ? 'Geen ongelezen mail.' : EMPTY[S.view] ?? 'Deze map is leeg.'}</div>`; }
   return rows;
@@ -869,22 +957,28 @@ export function tasksChanged() {
 /** Cursorpositie in een tekstveld; een e-mailveld geeft die niet prijs. */
 function caret(el: HTMLInputElement): number | null { try { return el.selectionStart; } catch { return null; } }
 
-function render() {
+/** Staat de cursor in het schrijfvenster (of een ander veld rechts)? Dan daar niets opnieuw tekenen. */
+const typing = () => !!root.activeElement?.matches('#read :is(input, textarea, select)');
+
+/** Alles tekenen, of met `read` = false alleen menu en lijst (voor werk dat op de achtergrond klaarkomt). */
+function render(read = true) {
   const app = appEl;
   if (!app) return;
   if (!S.account) { app.className = 'solo'; app.innerHTML = loginHTML(); return; }
   if (!app.querySelector('#nav')) {
     app.className = 'app';
+    read = true;
     app.innerHTML = '<nav id="nav" class="pane"></nav><section id="list" class="pane"></section><section id="read" class="pane"></section>';
   }
   // Het zoekveld en het regelformulier behouden focus en cursor als er opnieuw getekend wordt.
   const active = root.activeElement as HTMLInputElement | null;
   const keep = active && (active.id === 'q' || active.id in RULE_FIELDS) ? { id: active.id, at: caret(active) } : null;
   app.classList.toggle('wide', WIDE(S.view) && !S.q);
-  $('#nav').innerHTML = navHTML();
+  const top = $('#list').scrollTop;
+  if (read || !S.addingMap) $('#nav').innerHTML = navHTML();
   $('#list').innerHTML = listHTML();
-  $('#read').innerHTML = readHTML();
-  fitAddrs();
+  if (!read) $('#list').scrollTop = top;
+  if (read) { $('#read').innerHTML = readHTML(); fitAddrs(); }
   if (keep) {
     const el = $(`#${keep.id}`) as HTMLInputElement | null;
     el?.focus();
@@ -903,27 +997,73 @@ async function withLogin(fn: () => Promise<unknown>) {
 }
 
 /**
- * Eén actie op een of meer threads, met ongedaan maken.
+ * Eén actie op een of meer threads, met ongedaan maken. Het scherm loopt voorop: Gmail volgt op de achtergrond,
+ * en lukt het daar niet, dan staan de threads er weer.
  * `leaves`: de threads horen daarna niet meer in deze lijst.
  */
-async function act(ids: string[], o: { run: (id: string) => Promise<unknown>; undo: (id: string) => Promise<unknown>; msg: string; leaves: boolean }) {
+function act(ids: string[], o: { run: (id: string) => Promise<unknown>; undo: (id: string) => Promise<unknown>; msg: string; leaves: boolean }) {
   const account = S.account;
   if (!account || !ids.length) return;
+  const q = query(), list = JSON.stringify(q);
+  const here = () => S.account === account && JSON.stringify(query()) === list;
   const index = S.threads.findIndex((x) => ids.includes(x.id));
   const openHit = !!S.open && ids.includes(S.open);
-  try { await Promise.all(ids.map(o.run)); }
-  catch (e) { fail(e); loadList(); return; }
-  if (o.leaves) S.threads = S.threads.filter((x) => !ids.includes(x.id));
-  if (S.sel) { S.sel = null; }
+  const removed = o.leaves ? S.threads.filter((x) => ids.includes(x.id)) : [];
+  const stay = () => ids.forEach((id) => leaving.delete(leaveKey(list, id)));
+  const putBack = () => {
+    stay();
+    if (!here() || !removed.length) return;
+    const now = new Set(S.threads.map((x) => x.id));
+    S.threads = [...S.threads, ...removed.filter((x) => !now.has(x.id))].sort((a, b) => b.date - a.date);
+  };
+  if (o.leaves) {
+    S.threads = S.threads.filter((x) => !ids.includes(x.id));
+    ids.forEach((id) => leaving.add(leaveKey(list, id)));
+    dropFromList(account, q, ids);
+  }
+  S.sel = null;
+  const work = track(Promise.allSettled(ids.map(o.run))).then((all) => {
+    const bad = all.find((x) => x.status === 'rejected');
+    if (!bad) { stay(); return true; }
+    if (S.account !== account) return false;
+    putBack();
+    fail(bad.reason);
+    toast(plural(ids, 'Dat lukte niet in Gmail. De thread staat er weer.', 'threads: dat lukte niet (helemaal) in Gmail. Kijk de lijst na.'));
+    render(!typing());
+    void refreshListQuiet();
+    return false;
+  });
   toast(o.msg, async () => {
-    await Promise.all(ids.map(o.undo)).catch(fail);
+    putBack(); render();
+    if (!(await work)) return;  // was al mislukt en teruggezet
+    await track(Promise.all(ids.map(o.undo))).catch(fail);
     if (S.account !== account) return;
-    await loadList();
+    if (here()) await loadList();
     if (openHit && ids.length === 1) openThread(ids[0]);
   });
   if (openHit && o.leaves) openNext(Math.max(index, 0));
-  else if (openHit) refreshThread();
   else render();
+  void work.then((ok) => {
+    if (!ok || S.account !== account) return;
+    void loadCounts(true);
+    if (openHit && !o.leaves && S.open && ids.includes(S.open)) void refreshThread();
+  });
+}
+
+/** Kleine wijziging (map, ster, ongelezen) die al op het scherm staat; per thread na elkaar, bij een fout terugdraaien. */
+const lastChange = new Map<string, Promise<unknown>>();
+function save(ids: string[], run: (id: string) => Promise<unknown>, revert: () => void) {
+  const all = ids.map((id) => {
+    const p = (lastChange.get(id) ?? Promise.resolve()).catch(() => {}).then(() => run(id));
+    lastChange.set(id, p);
+    return p.finally(() => { if (lastChange.get(id) === p) lastChange.delete(id); });
+  });
+  return track(Promise.all(all)).then(() => true, (e) => {
+    revert(); fail(e);
+    toast('Dat lukte niet in Gmail. Het is teruggezet.');
+    render(!typing());
+    return false;
+  });
 }
 
 const plural = (ids: string[], one: string, many: string) => ids.length === 1 ? one : `${ids.length} ${many}`;
@@ -941,14 +1081,14 @@ function done(ids: string[]) {
 
 /* ---------- opgeslagen en herinneringen ---------- */
 
-async function toggleSaved() {
+function toggleSaved() {
   const t = S.thread, account = S.account;
   if (!t || !account) return;
   const on = !t.saved;
-  try { await setSaved(account, t.id, on); } catch (e) { fail(e); render(); return; }
-  t.saved = on;
   const row = S.threads.find((x) => x.id === t.id);
-  if (row) row.saved = on;
+  const put = (v: boolean) => { t.saved = v; if (row) row.saved = v; };
+  put(on);
+  void save([t.id], (id) => setSaved(account, id, on), () => { put(!on); void loadList(); });
   if (S.view === 'STARRED' && !S.q && !on) S.threads = S.threads.filter((x) => x.id !== t.id);
   toast(on ? 'Opgeslagen. Nieuwe antwoorden komen in deze thread én in Nieuw.' : 'Niet meer opgeslagen');
   render();
@@ -1031,23 +1171,24 @@ async function spam(ids: string[], on: boolean) {
   });
 }
 
-async function unread(ids: string[]) {
+function unread(ids: string[]) {
   const account = S.account;
   if (!account) return;
-  try { await Promise.all(ids.map((id) => markUnread(account, id))); } catch (e) { fail(e); render(); return; }
-  S.threads.forEach((t) => { if (ids.includes(t.id)) t.unread = true; });
+  const rows = S.threads.filter((t) => ids.includes(t.id) && !t.unread);
+  rows.forEach((t) => { t.unread = true; });
   S.sel = null;
-  void loadCounts(true);
+  void save(ids, (id) => markUnread(account, id), () => rows.forEach((t) => { t.unread = false; })).then(() => loadCounts(true));
   toast(plural(ids, 'Gemarkeerd als ongelezen', 'threads gemarkeerd als ongelezen'));
   if (S.open && ids.includes(S.open)) closeThread();  // openen zou hem meteen weer gelezen maken
   render();
 }
 
-async function bulkLabel(label: string) {
+function bulkLabel(label: string) {
   const account = S.account, ids = [...(S.sel ?? [])];
   if (!account || !ids.length) return;
-  try { await Promise.all(ids.map((id) => setLabel(account, id, label, true))); } catch (e) { fail(e); render(); return; }
-  S.threads.forEach((t) => { if (ids.includes(t.id) && !t.labels.includes(label)) t.labels = [...t.labels, label]; });
+  const rows = S.threads.filter((t) => ids.includes(t.id) && !t.labels.includes(label));
+  rows.forEach((t) => { t.labels = [...t.labels, label]; });
+  void save(ids, (id) => setLabel(account, id, label, true), () => rows.forEach((t) => { t.labels = t.labels.filter((l) => l !== label); }));
   S.sel = null;
   toast(`${plural(ids, '1 thread', 'threads')} in map ${labelName(label)}`);
   render();
@@ -1097,14 +1238,17 @@ async function dropGmailDraft() {
   });
 }
 
-async function toggleLabel(id: string) {
+function toggleLabel(id: string) {
   const t = S.thread, account = S.account;
   if (!t || !account) return;
   const on = !t.labels.includes(id);
-  try { await setLabel(account, t.id, id, on); } catch (e) { fail(e); render(); return; }
-  t.labels = on ? [...t.labels, id] : t.labels.filter((l) => l !== id);
   const row = S.threads.find((x) => x.id === t.id);
-  if (row) row.labels = t.labels;
+  const put = (v: boolean) => {
+    t.labels = v ? [...t.labels, id] : t.labels.filter((l) => l !== id);
+    if (row) row.labels = t.labels;
+  };
+  put(on);
+  void save([t.id], (thread) => setLabel(account, thread, id, on), () => { put(!on); S.ask = null; if (S.menu === 'ask') S.menu = null; void loadList(); });
   if (S.view === id && !S.q && !on) S.threads = S.threads.filter((x) => x.id !== t.id);
   toast(on ? `In map ${labelName(id)}` : `Uit map ${labelName(id)}`);
   // Zoals in het prototype: na het kiezen van een map aanbieden er een regel van te maken.
@@ -1597,25 +1741,37 @@ async function tidyAccepted() {
     const n = await cleanAccepted(account);
     if (!n || S.account !== account) return;
     toast(n === 1 ? '1 meeting-acceptatie opgeruimd' : `${n} meeting-acceptaties opgeruimd`);
-    if (inNewView()) void loadList();
+    if (inNewView()) void refreshListQuiet();
   } catch { /* volgende keer opnieuw; de mail zelf werkt gewoon */ }
 }
 
 let started = false;
 
-/** Toegang bepalen en (opnieuw) laden. */
+/** Toegang bepalen en (opnieuw) laden. Kennen we het account al, dan staat de lijst er terwijl we dat nakijken. */
+let ready: string | null = null;  // account waarvan mappen, handtekening en herinneringen geladen zijn
 async function start() {
-  access = null; S.error = ''; render();
-  access = await checkAccess();
-  if (!access.ok) { S.account = null; render(); return; }
-  const first = S.account !== access.email;
-  S.account = access.email;
+  access = null; S.error = ''; S.needLogin = null;
+  const known = lastAccount();
+  S.account = known;
+  if (known && !S.labels.length) S.labels = cachedLabels(known);
   render();
+  const early = known ? loadList() : null;
+  const got = access = await checkAccess();
+  if (!got.ok) {
+    if (known && got.reason === 'not_connected') { forget(known); setLastAccount(null); }
+    S.account = null; render();
+    return;
+  }
+  const same = known === got.email;
+  if (!same) { if (known) forget(known); Object.assign(S, { account: got.email, threads: [], labels: [] }); }
+  setLastAccount(got.email);
   const raw = /^#mail-(.+)$/.exec(location.hash)?.[1];
   const fromHash = raw ? decodeURIComponent(raw) : undefined;
-  if (first) { loadMeta(); void tidyAccepted(); }
-  await loadList();
-  if (fromHash && !S.needLogin) openThread(fromHash);
+  const list = same && early ? early : loadList();
+  if (ready !== got.email) { ready = got.email; void loadMeta(); void list.then(tidyAccepted); }
+  await list;
+  if (fromHash && S.open === fromHash) { /* zelf al geopend */ }
+  else if (fromHash && !S.needLogin) openThread(fromHash);
   else if (fromHash) { S.open = fromHash; render(); }
   fireDue();
 }

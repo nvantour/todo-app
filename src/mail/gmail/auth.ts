@@ -16,7 +16,14 @@ let cached: { email: string; token: string; expires: number } | null = null
 export type MailAccess = { ok: true; email: string } | { ok: false; reason: 'no_server' | 'not_configured' | 'not_connected' | 'reauth' | 'no_mail' | 'error'; email?: string; message?: string }
 
 /** Kijkt bij de server of de mail kan; bepaalt ook welk account we tonen. */
-export async function checkAccess(): Promise<MailAccess> {
+let checking: Promise<MailAccess> | null = null
+export function checkAccess(): Promise<MailAccess> {
+  // Mail-tab en ongelezen-teller vragen dit tegelijk: één verzoek is genoeg.
+  checking ??= askAccess().finally(() => { checking = null })
+  return checking
+}
+
+async function askAccess(): Promise<MailAccess> {
   try {
     const s = await apiCall<GoogleStatus>('/google/status')
     if (!s.configured) return { ok: false, reason: 'not_configured' }
@@ -31,9 +38,16 @@ export async function checkAccess(): Promise<MailAccess> {
   }
 }
 
-/** Een geldig toegangsbewijs; een minuut voor het verloopt halen we een nieuw. */
+let fetching: Promise<string> | null = null
+
+/** Een geldig toegangsbewijs; een minuut voor het verloopt halen we een nieuw. Tegelijk gevraagd = samen één verzoek. */
 export async function getToken(email: string): Promise<string> {
   if (cached && cached.email === email && cached.expires - 60_000 > Date.now()) return cached.token
+  fetching ??= fetchToken(email).finally(() => { fetching = null })
+  return fetching
+}
+
+async function fetchToken(email: string): Promise<string> {
   try {
     const t = await apiCall<MailToken>('/google/token')
     cached = { email: t.email, token: t.accessToken, expires: new Date(t.expiresAt).getTime() }

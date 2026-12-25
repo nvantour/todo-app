@@ -3,6 +3,8 @@ import { expire, getToken, serverSession } from './auth';
 import { attachments, bodyHtml, bodyText, header, htmlToText, inlineParts, person, type Attachment, type Header, type InlinePart, type Part } from './parse';
 import { splitForward, toFilter, toRule, type RawFilter, type Rule, type RuleSpec } from './rules';
 import { buildContacts, type Contact } from '../contacts';
+import { createQueue, type QueueOptions } from './queue';
+import { clearThreads, drop, dropDraft, peek, put, ticket } from '../threadStore';
 
 const BASE = 'https://gmail.googleapis.com/gmail/v1/users/me';
 
@@ -10,35 +12,31 @@ const BASE = 'https://gmail.googleapis.com/gmail/v1/users/me';
  * Gmail staat per gebruiker maar een beperkt aantal verzoeken per seconde toe. Daarom:
  * hooguit een paar verzoeken tegelijk (de rest wacht in een rij), en bij "te druk" zelf
  * even wachten en opnieuw proberen in plaats van meteen een foutmelding te tonen.
+ * Achtergrondwerk (`low`) krijgt hooguit de helft van de plekken en wacht op wat Nino aanklikt.
  */
-const MAX_PARALLEL = 4;
-let running = 0;
-const waiting: (() => void)[] = [];
-async function slot<T>(fn: () => Promise<T>): Promise<T> {
-  if (running >= MAX_PARALLEL) await new Promise<void>((r) => waiting.push(r));
-  running++;
-  try { return await fn(); }
-  finally { running--; waiting.shift()?.(); }
+const queue = createQueue(4, 2);
+interface GmailInit extends RequestInit, QueueOptions {
+  once?: boolean;  // bij "te druk" niet blijven proberen (vooraf ophalen: dan maar niet)
 }
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const BACKOFF = [1000, 2000, 4000, 8000, 16000];  // samen ruim een halve minuut
 
-async function gmail<T>(email: string, path: string, init: RequestInit = {}, retry = true): Promise<T> {
+async function gmail<T>(email: string, path: string, { low, tag, once, ...init }: GmailInit = {}, retry = true): Promise<T> {
   for (let attempt = 0; ; attempt++) {
-    const res = await slot(async () => fetch(BASE + path, {
+    const res = await queue.run(async () => fetch(BASE + path, {
       ...init,
       headers: { Authorization: `Bearer ${await getToken(email)}`, 'Content-Type': 'application/json' },
-    }));
+    }), { low, tag });
     if (res.status === 401) {
       expire(email);
       // Met een server-sessie haalt getToken stil een nieuw toegangsbewijs; één keer opnieuw proberen.
-      if (retry && serverSession(email)) return gmail<T>(email, path, init, false);
+      if (retry && serverSession(email)) return gmail<T>(email, path, { ...init, low, tag, once }, false);
       throw new LoginNeeded(email);
     }
     if (res.ok) return res.json() as Promise<T>;
     const body = await res.text();
     const busy = res.status === 429 || res.status === 503 || /quota exceeded|rateLimitExceeded|userRateLimitExceeded/i.test(body);
-    if (busy && attempt < BACKOFF.length) {
+    if (busy && !once && attempt < BACKOFF.length) {
       const after = Number(res.headers.get('Retry-After')) * 1000;
       await sleep(Math.max(after || 0, BACKOFF[attempt] + Math.random() * 500));
       continue;
@@ -101,34 +99,67 @@ function saveCache(email: string) {
   try { localStorage.setItem(cacheKey(email), JSON.stringify(caches.get(email))); } catch { /* vol of geblokkeerd */ }
 }
 
-/** Bij uitloggen: onthouden threadgegevens van dit account weggooien. */
+/** Bij uitloggen of ontkoppelen: alles wat van dit account onthouden is weggooien. */
 export function forget(email: string) {
   caches.delete(email);
-  try { localStorage.removeItem(cacheKey(email)); } catch { /* geen opslag */ }
+  clearThreads();
+  for (const k of [cacheKey(email), listsKey(email), labelsKey(email), contactsKey(email)]) {
+    try { localStorage.removeItem(k); } catch { /* geen opslag */ }
+  }
+}
+
+/* ---------- laatst getoonde lijsten: meteen iets op het scherm, daarna bijwerken ---------- */
+
+const LISTS_MAX = 20;
+const listsKey = (email: string) => `ec.lists.v1.${email}`;
+const listName = (q: ListQuery) => `${q.label ?? ''}|${q.q ?? ''}`;
+/** Zoekopdrachten bewaren we niet, wel Nieuw › Ongelezen. */
+const keepList = (q: ListQuery) => !q.q || q.q === 'is:unread';
+function readLists(email: string): Record<string, string[]> {
+  try { return JSON.parse(localStorage.getItem(listsKey(email)) || '{}') as Record<string, string[]>; } catch { return {}; }
+}
+function writeList(email: string, query: ListQuery, ids: string[]) {
+  if (!keepList(query)) return;
+  const lists = readLists(email), name = listName(query);
+  delete lists[name];
+  const kept = Object.entries({ ...lists, [name]: ids }).slice(-LISTS_MAX);
+  try { localStorage.setItem(listsKey(email), JSON.stringify(Object.fromEntries(kept))); } catch { /* vol of geblokkeerd */ }
+}
+/** De lijst zoals hij het laatst was, zonder Gmail te vragen; leeg als we hem niet kennen. */
+export function cachedList(email: string, query: ListQuery): ThreadSummary[] {
+  if (!keepList(query)) return [];
+  const cache = cacheFor(email);
+  return (readLists(email)[listName(query)] ?? []).flatMap((id) => (cache[id] ? [cache[id].s] : []));
+}
+/** Deze threads zijn net uit de lijst gehaald (Klaar, prullenbak). */
+export function dropFromList(email: string, query: ListQuery, ids: string[]) {
+  const now = readLists(email)[listName(query)];
+  if (now) writeList(email, query, now.filter((id) => !ids.includes(id)));
 }
 
 /** Threads met deelnemers, onderwerp en eigen mappen. */
-export async function listThreads(email: string, query: ListQuery, max = 30): Promise<ThreadSummary[]> {
+export async function listThreads(email: string, query: ListQuery, { max = 30, low = false } = {}): Promise<ThreadSummary[]> {
   const p = new URLSearchParams({ maxResults: String(max) });
   if (query.label) p.set('labelIds', query.label);
   if (query.q) p.set('q', query.q);
   if (query.label === 'SPAM' || query.label === 'TRASH') p.set('includeSpamTrash', 'true');
-  const { threads = [] } = await gmail<{ threads?: { id: string; snippet: string; historyId: string }[] }>(email, `/threads?${p}`);
+  const { threads = [] } = await gmail<{ threads?: { id: string; snippet: string; historyId: string }[] }>(email, `/threads?${p}`, { low });
   const cache = cacheFor(email);
   const list = await Promise.all(threads.map(async (t): Promise<ThreadSummary> => {
     const hit = cache[t.id];
     if (hit && hit.h === t.historyId) return hit.s;
-    const s = await summarize(email, t);
+    const s = await summarize(email, t, low);
     cache[t.id] = { h: t.historyId, s };
     return s;
   }));
   saveCache(email);
+  writeList(email, query, list.map((t) => t.id));
   return list;
 }
 
-async function summarize(email: string, t: { id: string; snippet: string }): Promise<ThreadSummary> {
+async function summarize(email: string, t: { id: string; snippet: string }, low: boolean): Promise<ThreadSummary> {
   const th = await gmail<{ messages: RawMessage[] }>(email,
-    `/threads/${t.id}?format=metadata&metadataHeaders=From&metadataHeaders=Subject`);
+    `/threads/${t.id}?format=metadata&metadataHeaders=From&metadataHeaders=Subject`, { low });
   const ms = th.messages;
   const names = [...new Set(ms.map((m) => {
     const p = person(header(m.payload.headers, 'From'));
@@ -149,10 +180,11 @@ async function summarize(email: string, t: { id: string; snippet: string }): Pro
 }
 
 /** Haalt de thread op. Is `id` een bericht-id (zo geeft Claude een mail soms door), dan via dat bericht de thread. */
-async function fetchThread(email: string, id: string): Promise<{ id: string; messages: RawMessage[] }> {
+async function fetchThread(email: string, id: string, init: GmailInit): Promise<{ id: string; messages: RawMessage[] }> {
   try {
-    return await gmail<{ id: string; messages: RawMessage[] }>(email, `/threads/${id}?format=full`);
+    return await gmail<{ id: string; messages: RawMessage[] }>(email, `/threads/${id}?format=full`, init);
   } catch (e) {
+    if (init.low) throw e;
     let threadId: string | undefined;
     try { threadId = (await gmail<{ threadId?: string }>(email, `/messages/${id}?format=minimal`)).threadId; } catch { /* geen bericht-id */ }
     if (!threadId || threadId === id) throw e;
@@ -160,14 +192,47 @@ async function fetchThread(email: string, id: string): Promise<{ id: string; mes
   }
 }
 
-export async function getThread(email: string, id: string): Promise<Thread> {
-  const th = await fetchThread(email, id);
+const threadTag = (id: string) => `thread:${id}`;
+const loading = new Map<string, { t: string; p: Promise<{ thread: Thread; fresh: boolean }> }>();
+
+/**
+ * Haalt de thread op en onthoudt hem. Loopt dezelfde ophaling al (vooraf ophalen), dan sluiten we daarop aan.
+ * `fresh` is false als de thread tijdens het ophalen gewijzigd is: toon hem dan niet over iets nieuwers heen.
+ */
+export async function loadThread(email: string, id: string, low = false): Promise<{ thread: Thread; fresh: boolean }> {
+  const k = `${email}/${id}`, t = ticket(email, id), busy = loading.get(k);
+  if (busy?.t === t) {
+    if (low) return busy.p;
+    queue.promote(threadTag(id));
+    try { return await busy.p; } catch { /* vooraf ophalen gaf het op: nu gewoon ophalen */ }
+  }
+  const h = cacheFor(email)[id]?.h;
+  const p = getThread(email, id, low ? { low, once: true, tag: threadTag(id) } : {})
+    .then((thread) => ({ thread, fresh: put(email, id, thread, t, h) }));
+  const mine = { t, p };
+  loading.set(k, mine);
+  try { return await p; }
+  finally { if (loading.get(k) === mine) loading.delete(k); }
+}
+
+/** De onthouden thread, meteen; undefined als we hem niet hebben. */
+export const cachedThread = (email: string, id: string) => peek(email, id)?.thread;
+
+/** Alvast ophalen wat Nino waarschijnlijk zo opent. Mislukken is niet erg, dan gaat het bij de klik. */
+export function prefetchThread(email: string, id: string) {
+  const hit = peek(email, id);
+  if (hit && hit.h === cacheFor(email)[id]?.h) return;
+  loadThread(email, id, true).catch(() => {});
+}
+
+export async function getThread(email: string, id: string, init: GmailInit = {}): Promise<Thread> {
+  const th = await fetchThread(email, id, init);
   const all = th.messages.flatMap((m) => m.labelIds ?? []);
   // Gmail-concept in deze thread: het draft-id staat niet in het bericht, dus via de conceptenlijst.
   const draftMsg = th.messages.filter((m) => m.labelIds?.includes('DRAFT')).at(-1);
   let draft: GmailDraft | null = null;
   if (draftMsg) {
-    const { drafts = [] } = await gmail<{ drafts?: { id: string; message: { id: string } }[] }>(email, '/drafts?maxResults=100');
+    const { drafts = [] } = await gmail<{ drafts?: { id: string; message: { id: string } }[] }>(email, '/drafts?maxResults=100', init);
     const d = drafts.find((x) => x.message.id === draftMsg.id);
     const h = draftMsg.payload.headers;
     if (d) draft = { id: d.id, to: header(h, 'To'), cc: header(h, 'Cc'), bcc: header(h, 'Bcc'), subject: header(h, 'Subject'), body: bodyText(draftMsg.payload) };
@@ -217,11 +282,19 @@ export async function getAttachment(email: string, messageId: string, id: string
   return Uint8Array.from(bin, (c) => c.charCodeAt(0));
 }
 
-const modify = (email: string, id: string, add: string[], remove: string[]) =>
-  gmail(email, `/threads/${id}/modify`, { method: 'POST', body: JSON.stringify({ addLabelIds: add, removeLabelIds: remove }) });
+/** Wijziging aan een thread: de onthouden kopie klopt niet meer, ook niet als hij tijdens de wijziging is opgehaald. */
+async function changing<T>(email: string, id: string | undefined, run: () => Promise<T>): Promise<T> {
+  if (id) drop(email, id);
+  try { return await run(); } finally { if (id) drop(email, id); }
+}
 
-export const markRead = (email: string, id: string) => modify(email, id, [], ['UNREAD']);
-export const markUnread = (email: string, id: string) => modify(email, id, ['UNREAD'], []);
+const labelsBody = (add: string[], remove: string[]) => ({ method: 'POST', body: JSON.stringify({ addLabelIds: add, removeLabelIds: remove }) });
+const modify = (email: string, id: string, add: string[], remove: string[]) =>
+  changing(email, id, () => gmail(email, `/threads/${id}/modify`, labelsBody(add, remove)));
+
+// Gelezen of niet staat niet in de onthouden thread, dus die mag blijven.
+export const markRead = (email: string, id: string) => gmail(email, `/threads/${id}/modify`, labelsBody([], ['UNREAD']));
+export const markUnread = (email: string, id: string) => gmail(email, `/threads/${id}/modify`, labelsBody(['UNREAD'], []));
 /** Opgeslagen = ster. Gmail zet een nieuw antwoord op een gearchiveerde thread vanzelf terug in Nieuw. */
 export const setSaved = (email: string, id: string, on: boolean) => on ? modify(email, id, ['STARRED'], []) : modify(email, id, [], ['STARRED']);
 /** Staat de thread in Nieuw? (Nodig voor ongedaan maken: prullenbak en spam halen hem uit Nieuw.) */
@@ -231,7 +304,7 @@ export async function inInbox(email: string, id: string) {
 }
 /** Naar de prullenbak (Gmail wist na 30 dagen) of terug. Let op: terugzetten zet hem niet terug in Nieuw. */
 export const setTrash = (email: string, id: string, on: boolean) =>
-  gmail(email, `/threads/${id}/${on ? 'trash' : 'untrash'}`, { method: 'POST' });
+  changing(email, id, () => gmail(email, `/threads/${id}/${on ? 'trash' : 'untrash'}`, { method: 'POST' }));
 /** Spam haalt de thread ook uit Nieuw; "geen spam" zet hem terug in Nieuw. */
 export const setSpam = (email: string, id: string, on: boolean) =>
   on ? modify(email, id, ['SPAM'], ['INBOX']) : modify(email, id, ['INBOX'], ['SPAM']);
@@ -241,7 +314,14 @@ export const setLabel = (email: string, id: string, label: string, on: boolean) 
 /** Eigen mappen, alfabetisch. */
 export async function listLabels(email: string): Promise<Label[]> {
   const { labels = [] } = await gmail<{ labels?: (Label & { type: string })[] }>(email, '/labels');
-  return labels.filter((l) => l.type === 'user').map(({ id, name }) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name, 'nl'));
+  const own = labels.filter((l) => l.type === 'user').map(({ id, name }) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name, 'nl'));
+  try { localStorage.setItem(labelsKey(email), JSON.stringify(own)); } catch { /* vol of geblokkeerd */ }
+  return own;
+}
+const labelsKey = (email: string) => `ec.labels.v1.${email}`;
+/** De mappen van de vorige keer, zodat het menu er meteen staat. */
+export function cachedLabels(email: string): Label[] {
+  try { return JSON.parse(localStorage.getItem(labelsKey(email)) || '[]') as Label[]; } catch { return []; }
 }
 
 /**
@@ -252,7 +332,7 @@ export async function labelCounts(email: string, ids: string[], unread: string[]
   const out: Record<string, number> = {};
   await Promise.all(ids.map(async (id) => {
     try {
-      const l = await gmail<{ threadsTotal?: number; threadsUnread?: number }>(email, `/labels/${encodeURIComponent(id)}`);
+      const l = await gmail<{ threadsTotal?: number; threadsUnread?: number }>(email, `/labels/${encodeURIComponent(id)}`, { low: true });
       out[id] = (unread.includes(id) ? l.threadsUnread : l.threadsTotal) ?? 0;
     } catch { /* overslaan */ }
   }));
@@ -359,23 +439,27 @@ const encHeader = (v: string) => /^[\x20-\x7e]*$/.test(v) ? v : `=?UTF-8?B?${b64
 const oneLine = (v: string) => v.replace(/[\r\n]+/g, ' ').trim();
 
 export const deleteDraft = async (email: string, id: string) => {
+  dropDraft(id);
   const res = await fetch(`${BASE}/drafts/${id}`, { method: 'DELETE', headers: { Authorization: `Bearer ${await getToken(email)}` } });
   if (res.status === 401) { expire(email); throw new LoginNeeded(email); }
   if (!res.ok && res.status !== 404) throw new Error(`Gmail ${res.status}: concept verwijderen mislukt`);
+  dropDraft(id);
 };
 
 /** Concept opnieuw in Gmail zetten (voor ongedaan maken van weggooien). */
 export const createDraft = (email: string, m: Outgoing) =>
-  gmail<{ id: string; message: { id: string; threadId: string } }>(email, '/drafts', { method: 'POST', body: JSON.stringify({ message: { raw: mime(m), threadId: m.threadId } }) });
+  changing(email, m.threadId, () => gmail<{ id: string; message: { id: string; threadId: string } }>(email, '/drafts', { method: 'POST', body: JSON.stringify({ message: { raw: mime(m), threadId: m.threadId } }) }));
 
 export const updateDraft = (email: string, id: string, m: Outgoing) =>
-  gmail<{ id: string }>(email, `/drafts/${id}`, { method: 'PUT', body: JSON.stringify({ id, message: { raw: mime(m), threadId: m.threadId } }) });
+  changing(email, m.threadId, () => gmail<{ id: string }>(email, `/drafts/${id}`, { method: 'PUT', body: JSON.stringify({ id, message: { raw: mime(m), threadId: m.threadId } }) }));
 
 /**
  * Versturen. Met bijlagen via Gmail's upload-adres (het gewone adres kent een lage limiet);
  * dat neemt het bericht als RFC 2822 met de thread erbij in één multipart-verzoek.
  */
-export async function send(email: string, m: Outgoing): Promise<{ id: string; threadId: string }> {
+export const send = (email: string, m: Outgoing) => changing(email, m.threadId, () => sendNow(email, m));
+
+async function sendNow(email: string, m: Outgoing): Promise<{ id: string; threadId: string }> {
   if (!m.attachments?.length) {
     return gmail(email, '/messages/send', { method: 'POST', body: JSON.stringify({ raw: mime(m), threadId: m.threadId }) });
   }
@@ -460,19 +544,25 @@ export async function loadContacts(email: string, force = false): Promise<Contac
     if (c && !force && Date.now() - c.at < CONTACTS_TTL) return c.list;
   } catch { /* geen of kapotte opslag */ }
   const ids = async (q: string, max: number) =>
-    (await gmail<{ messages?: { id: string }[] }>(email, `/messages?maxResults=${max}&q=${encodeURIComponent(q)}`)).messages ?? [];
+    (await gmail<{ messages?: { id: string }[] }>(email, `/messages?maxResults=${max}&q=${encodeURIComponent(q)}`, { low: true })).messages ?? [];
   const [sent, got] = await Promise.all([
     ids('in:sent newer_than:1y', 200),
     ids('-in:sent newer_than:6m -category:promotions -category:social -category:updates -category:forums', 100),
   ]);
-  const rows = await Promise.all([...sent.map((m) => ({ m, sent: true })), ...got.map((m) => ({ m, sent: false }))].map(async ({ m, sent: isSent }) => {
-    try {
-      const r = await gmail<RawMessage>(email, `/messages/${m.id}?format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Cc`);
-      const h = r.payload.headers;
-      return { from: header(h, 'From'), to: header(h, 'To'), cc: header(h, 'Cc'), date: Number(r.internalDate), sent: isSent };
-    } catch { return null; }
-  }));
-  const list = buildContacts(rows.filter((r): r is NonNullable<typeof r> => !!r), email).slice(0, 1500);
+  // Steeds twee tegelijk, niet alle 300 in de rij: dan komt ander achtergrondwerk er tussendoor.
+  const todo = [...sent.map((m) => ({ m, sent: true })), ...got.map((m) => ({ m, sent: false }))];
+  const rows: { from: string; to: string; cc: string; date: number; sent: boolean }[] = [];
+  const worker = async () => {
+    for (let next = todo.shift(); next; next = todo.shift()) {
+      try {
+        const r = await gmail<RawMessage>(email, `/messages/${next.m.id}?format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Cc`, { low: true });
+        const h = r.payload.headers;
+        rows.push({ from: header(h, 'From'), to: header(h, 'To'), cc: header(h, 'Cc'), date: Number(r.internalDate), sent: next.sent });
+      } catch { /* dit bericht niet; de rest wel */ }
+    }
+  };
+  await Promise.all([worker(), worker()]);
+  const list = buildContacts(rows, email).slice(0, 1500);
   try { localStorage.setItem(contactsKey(email), JSON.stringify({ at: Date.now(), list })); } catch { /* vol */ }
   return list;
 }
