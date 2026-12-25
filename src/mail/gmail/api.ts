@@ -21,16 +21,16 @@ interface GmailInit extends RequestInit, QueueOptions {
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const BACKOFF = [1000, 2000, 4000, 8000, 16000];  // samen ruim een halve minuut
 
-async function gmail<T>(email: string, path: string, { low, tag, once, ...init }: GmailInit = {}, retry = true): Promise<T> {
+async function gmail<T>(email: string, path: string, { low, first, tag, once, ...init }: GmailInit = {}, retry = true): Promise<T> {
   for (let attempt = 0; ; attempt++) {
     const res = await queue.run(async () => fetch(BASE + path, {
       ...init,
       headers: { Authorization: `Bearer ${await getToken(email)}`, 'Content-Type': 'application/json' },
-    }), { low, tag });
+    }), { low, first, tag });
     if (res.status === 401) {
       expire(email);
       // Met een server-sessie haalt getToken stil een nieuw toegangsbewijs; één keer opnieuw proberen.
-      if (retry && serverSession(email)) return gmail<T>(email, path, { ...init, low, tag, once }, false);
+      if (retry && serverSession(email)) return gmail<T>(email, path, { ...init, low, first, tag, once }, false);
       throw new LoginNeeded(email);
     }
     if (res.ok) return res.json() as Promise<T>;
@@ -82,7 +82,7 @@ export interface ListQuery { label?: string; q?: string }
 // voor het limiet per minuut. Daarom onthouden we ze per account, met Gmail's historyId:
 // verandert er iets aan een thread (nieuw bericht, gelezen, label), dan verandert die ook.
 type Cached = Record<string, { h: string; s: ThreadSummary }>;
-const CACHE_MAX = 500;
+const CACHE_MAX = 800;  // genoeg voor de lijsten van Nieuw en de klaargezette mappen
 const caches = new Map<string, Cached>();
 const cacheKey = (email: string) => `ec.threads.v3.${email}`;  // v3: met saved en draft
 function cacheFor(email: string): Cached {
@@ -137,21 +137,39 @@ export function dropFromList(email: string, query: ListQuery, ids: string[]) {
   if (now) writeList(email, query, now.filter((id) => !ids.includes(id)));
 }
 
+interface ListOptions {
+  max?: number;
+  low?: boolean;
+  /** Krijgt het begin van de lijst zodra dat compleet is, in de goede volgorde (voor een map die we nog niet kennen). */
+  onPart?: (part: ThreadSummary[]) => void;
+}
+const PART = 8;  // zoveel rijen vullen ongeveer het scherm
+
 /** Threads met deelnemers, onderwerp en eigen mappen. */
-export async function listThreads(email: string, query: ListQuery, { max = 30, low = false } = {}): Promise<ThreadSummary[]> {
+export async function listThreads(email: string, query: ListQuery, { max = 30, low = false, onPart }: ListOptions = {}): Promise<ThreadSummary[]> {
   const p = new URLSearchParams({ maxResults: String(max) });
   if (query.label) p.set('labelIds', query.label);
   if (query.q) p.set('q', query.q);
   if (query.label === 'SPAM' || query.label === 'TRASH') p.set('includeSpamTrash', 'true');
   const { threads = [] } = await gmail<{ threads?: { id: string; snippet: string; historyId: string }[] }>(email, `/threads?${p}`, { low });
   const cache = cacheFor(email);
-  const list = await Promise.all(threads.map(async (t): Promise<ThreadSummary> => {
-    const hit = cache[t.id];
-    if (hit && hit.h === t.historyId) return hit.s;
-    const s = await summarize(email, t, low);
-    cache[t.id] = { h: t.historyId, s };
-    return s;
-  }));
+  const list: ThreadSummary[] = [];
+  let next = 0, ready = 0, shown = 0;
+  const worker = async () => {
+    while (next < threads.length) {
+      const i = next++, t = threads[i], hit = cache[t.id];
+      if (hit && hit.h === t.historyId) list[i] = hit.s;
+      else {
+        const s = await summarize(email, t, low);
+        cache[t.id] = { h: t.historyId, s };
+        list[i] = s;
+      }
+      while (list[ready]) ready++;
+      if (onPart && ready >= shown + PART && ready < threads.length) { shown = ready; onPart(list.slice(0, ready)); }
+    }
+  };
+  // Op de achtergrond steeds twee tegelijk, zodat vooraf ophalen van mails er tussendoor kan.
+  await Promise.all(Array.from({ length: low ? 2 : threads.length }, worker));
   saveCache(email);
   writeList(email, query, list.map((t) => t.id));
   return list;
@@ -207,7 +225,7 @@ export async function loadThread(email: string, id: string, low = false): Promis
     try { return await busy.p; } catch { /* vooraf ophalen gaf het op: nu gewoon ophalen */ }
   }
   const h = cacheFor(email)[id]?.h;
-  const p = getThread(email, id, low ? { low, once: true, tag: threadTag(id) } : {})
+  const p = getThread(email, id, low ? { low, once: true, tag: threadTag(id) } : { first: true })
     .then((thread) => ({ thread, fresh: put(email, id, thread, t, h) }));
   const mine = { t, p };
   loading.set(k, mine);

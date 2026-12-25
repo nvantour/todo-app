@@ -33,6 +33,13 @@ describe('rij voor Gmail-verzoeken', () => {
     expect(begun).toEqual(['a', 'c'])
   })
 
+  it('zet een geopende mail vooraan', async () => {
+    const { begun, end, add } = setup(1, 1)
+    void add('a'); void add('b'); void add('mail', { first: true })
+    end.a(); await tick()
+    expect(begun).toEqual(['a', 'mail'])
+  })
+
   it('gaat door na een fout', async () => {
     const q = createQueue(1, 1)
     await expect(q.run(() => Promise.reject(new Error('stuk')))).rejects.toThrow('stuk')

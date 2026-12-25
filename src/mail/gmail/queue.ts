@@ -4,6 +4,7 @@
 
 export interface QueueOptions {
   low?: boolean;  // achtergrondwerk: wacht op al het gewone werk
+  first?: boolean;  // meteen vooraan: een mail die Nino opent gaat voor op de rest van een lijst
   tag?: string;   // naam om later alsnog voorrang te geven (promote)
 }
 
@@ -31,7 +32,7 @@ export function createQueue(max: number, maxLow: number) {
           fn().then(resolve, reject).finally(() => { running--; if (job.low) runningLow--; next(); });
         },
       };
-      (job.low ? low : high).push(job);
+      if (o.first) high.unshift(job); else (job.low ? low : high).push(job);
       next();
     });
   }

@@ -202,10 +202,11 @@ function track<T>(p: Promise<T>): Promise<T> {
 }
 
 /** Lijst uit Gmail, zonder de threads die net zijn afgehandeld. */
-async function fetchList(account: string, q: ListQuery, low = false): Promise<ThreadSummary[]> {
+async function fetchList(account: string, q: ListQuery, low = false, onPart?: (part: ThreadSummary[]) => void): Promise<ThreadSummary[]> {
   const list = JSON.stringify(q), atStart = new Set(leaving);
-  const threads = await listThreads(account, q, { low });
-  const gone = threads.filter((t) => atStart.has(leaveKey(list, t.id)) || leaving.has(leaveKey(list, t.id))).map((t) => t.id);
+  const left = (t: ThreadSummary) => atStart.has(leaveKey(list, t.id)) || leaving.has(leaveKey(list, t.id));
+  const threads = await listThreads(account, q, { low, onPart: onPart && ((part) => onPart(part.filter((t) => !left(t)))) });
+  const gone = threads.filter(left).map((t) => t.id);
   if (!gone.length) return threads;
   dropFromList(account, q, gone);
   return threads.filter((t) => !gone.includes(t.id));
@@ -225,6 +226,16 @@ function warm() {
   const near = i < 0 ? [] : [S.threads[i + 1], S.threads[i + 2], S.threads[i - 1]];
   const ids = new Set([...near, ...S.threads.slice(0, narrow() ? 4 : 10)].flatMap((t) => (t && t.id !== S.open ? [t.id] : [])));
   ids.forEach((id) => prefetchThread(account, id));
+}
+
+/** De lijsten uit het menu alvast ophalen: één voor één, op de achtergrond. Mislukken is niet erg. */
+async function warmFolders(account: string) {
+  const lists: ListQuery[] = [{ label: INBOX }, { label: INBOX, q: 'is:unread' }, { label: 'SENT' }, { label: 'STARRED' }, { label: 'DRAFT' }];
+  for (const q of lists) {
+    if (S.account !== account || S.needLogin) return;
+    if (JSON.stringify(q) === JSON.stringify(query())) continue;  // die staat al open
+    try { await fetchList(account, q, true); } catch { return; }
+  }
 }
 
 /**
@@ -266,9 +277,15 @@ async function loadList() {
   if (S.view === SCHEDULED && !S.q) { await loadScheduled(); return; }
   if (S.view === REMIND && !S.q) { S.threads = remindRows(account); S.listState = 'ready'; render(); return; }
   if (!S.threads.length) S.threads = knownList(account);
+  const empty = !S.threads.length;
   S.listState = 'loading'; S.error = ''; render();
+  // Kennen we deze lijst nog niet, dan komen de eerste mails in beeld zodra ze er zijn.
+  const onPart = empty ? (part: ThreadSummary[]) => {
+    if (S.account !== account || JSON.stringify(query()) !== key || S.listState !== 'loading') return;
+    S.threads = part; drawList();
+  } : undefined;
   try {
-    const threads = await fetchList(account, query());
+    const threads = await fetchList(account, query(), false, onPart);
     if (S.account !== account || JSON.stringify(query()) !== key) return;
     S.threads = threads; S.listState = 'ready';
     if (S.sel) S.sel = new Set([...S.sel].filter((id) => threads.some((t) => t.id === id)));
@@ -335,8 +352,8 @@ async function loadMeta() {
   if (sig.status === 'fulfilled') S.sig = sig.value;
   render(!typing());
   void loadCounts(true);
-  // Adresboek voor het aanvullen: rustig op de achtergrond, na de lijst en de tellers.
-  setTimeout(() => { if (S.account === account) loadContacts(account).then((c) => { if (S.account === account) contacts = c; }).catch(() => {}); }, 4000);
+  // Rustig op de achtergrond, na de lijst en de tellers: eerst de mappen klaarzetten, dan het adresboek voor het aanvullen.
+  setTimeout(async () => { await warmFolders(account); if (S.account === account) loadContacts(account).then((c) => { if (S.account === account) contacts = c; }).catch(() => {}); }, 1500);
 }
 
 /* ---------- adressen aanvullen ---------- */
