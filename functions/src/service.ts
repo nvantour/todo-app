@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
-import type { AppData, Bucket, NewTodo, Project, ReactionRequest, ReactionStatus, Reply, AirtableAction, ReplyChannel, ReplyLogEntry, ReplyRule, ReplyStatus, Suggestion, Todo } from '../../src/model/types'
+import type { AppData, Bucket, NewTodo, Project, ReactionRequest, ReactionStatus, Reply, AirtableAction, ReplyChannel, ReplyLogEntry, ReplyRule, ReplyStatus, Suggestion, Todo, ToolLogin } from '../../src/model/types'
+import { normalizeLogin } from '../../src/data/logins'
 import { closing, mergeReply, stepReaction, type ReplyChange } from '../../src/data/replies'
 import { QUIET_KINDS, buildReplyRule, quietOn } from '../../src/data/replyRules'
 import { addDays, nextOccurrence } from '../../src/lib/dates'
@@ -94,7 +95,7 @@ export class TodoService {
       this.repo.listProjects(uid),
       this.repo.listSuggestions(uid),
     ])
-    return { todos, projects, suggestions, labels: [], calendarRules: [], discussions: [], statuses: [], replies: [], replyRules: [], replyLog: [] }
+    return { todos, projects, suggestions, labels: [], calendarRules: [], discussions: [], statuses: [], replies: [], replyRules: [], replyLog: [], logins: [] }
   }
 
   async listProjects(uid: string): Promise<Project[]> {
@@ -293,6 +294,13 @@ export class TodoService {
       }
     }
     return { closed, skipped }
+  }
+
+  /** Balk "opnieuw inloggen" in de app aan- of uitzetten (zie LoginBanner.tsx). */
+  async setLogin(uid: string, id: string, status: ToolLogin['status'], url = ''): Promise<ToolLogin> {
+    const login = normalizeLogin(id, { status, url: status === 'needed' ? url : '', updatedAt: this.stamp() })
+    await this.repo.saveLogin(uid, login)
+    return login
   }
 
   async listReplies(uid: string, filter: { status?: ReplyStatus[]; channel?: ReplyChannel[] } = {}): Promise<Reply[]> {

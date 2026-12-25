@@ -4,7 +4,7 @@ import { authenticate, type AuthDeps, type AuthResult } from './auth'
 import { buildBrief } from './brief'
 import { runCapture, type AiCapture } from './capture'
 import { HttpError, badRequest, notFound } from './errors'
-import { airtableResolveSchema, captureSchema, deviceSchema, newTodoSchema, patchTodoSchema, reactionResultSchema, replyActionSchema, replyReactSchema, replyResultSchema, replySendSchema, repliesInSchema, scheduleSchema, suggestionSchema } from './schemas'
+import { loginSchema, airtableResolveSchema, captureSchema, deviceSchema, newTodoSchema, patchTodoSchema, reactionResultSchema, replyActionSchema, replyReactSchema, replyResultSchema, replySendSchema, repliesInSchema, scheduleSchema, suggestionSchema } from './schemas'
 import type { ReactionStatus, ReplyChannel, ReplyStatus } from '../../src/model/types'
 import { detectClient, parseFilter, type TodoService } from './service'
 import { generateToken, hashToken } from './tokens'
@@ -166,6 +166,11 @@ async function route(req: ApiRequest, deps: ApiDeps): Promise<ApiResponse> {
 
   if (path === '/google' || path.startsWith('/google/')) return google(method, path, auth, deps)
   if (path === '/replies' || path.startsWith('/replies/') || path === '/reactions') return replies(req, method, path, auth, deps)
+
+  if (path === '/logins' && method === 'POST') {
+    const { id, status, url } = parseBody(loginSchema, req.body)
+    return json(200, { login: await service.setLogin(uid, id, status, url) })
+  }
 
   if (path === '/scan/calendar' && method === 'POST') {
     const g = need(deps.google, 'Koppelen met Google is nog niet ingesteld.')

@@ -386,6 +386,18 @@ export interface ReplyCompose {
   bcc?: string
 }
 
+/** Een inlog in een andere tool die Claude nodig heeft (nu: Teams, per organisatie). Gezet door de uurronde van Antwoorden. */
+export interface ToolLogin {
+  /** bv. "teams-transavia" */
+  id: string
+  /** "Teams Transavia" */
+  label: string
+  status: 'needed' | 'ok'
+  /** Link naar de Claude-sessie waar het inlogscherm openstaat (claude://…); leeg als die er niet is. */
+  url: string
+  updatedAt: string
+}
+
 export interface AppData {
   todos: Todo[]
   projects: Project[]
@@ -401,6 +413,8 @@ export interface AppData {
   replyRules: ReplyRule[]
   /** Verstuurde antwoorden van de laatste weken, voor de meting. */
   replyLog: ReplyLogEntry[]
+  /** Inlogs die Claude nodig heeft; `needed` geeft een balk bovenin de app. */
+  logins: ToolLogin[]
 }
 
 export type NewTodo = Pick<Todo, 'title'> & Partial<Omit<Todo, 'id' | 'createdAt' | 'updatedAt'>>

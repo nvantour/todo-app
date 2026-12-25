@@ -7,6 +7,7 @@ import { buildDiscussion, buildProject, buildRule, buildTodo, normalizeDiscussio
 import { seedProjects } from './seed'
 import { normalizeStatus } from './board'
 import { normalizeReply } from './replies'
+import { normalizeLogin } from './logins'
 import { LOG_WEEKS, normalizeLogEntry, normalizeReplyRule } from './replyRules'
 import { getFirebaseApp } from './session'
 
@@ -43,7 +44,7 @@ export function createFirestoreStore(uid: string): FirestoreStore {
   const col = (name: keyof AppData) => collection(firestore, 'users', uid, name)
   const ref = (name: keyof AppData, id: string) => doc(firestore, 'users', uid, name, id)
 
-  let data: AppData = { todos: [], projects: [], labels: [], suggestions: [], calendarRules: [], discussions: [], statuses: [], replies: [], replyRules: [], replyLog: [] }
+  let data: AppData = { todos: [], projects: [], labels: [], suggestions: [], calendarRules: [], discussions: [], statuses: [], replies: [], replyRules: [], replyLog: [], logins: [] }
   /** Voorstellen waar je net op klikte (vinkje of kruisje); tegen dubbelklikken. */
   const deciding = new Set<string>()
   const listeners = new Set<() => void>()
@@ -86,7 +87,7 @@ export function createFirestoreStore(uid: string): FirestoreStore {
   }
 
   // aantal lijsten waar we op wachten voordat de app opent
-  const LISTS = 10
+  const LISTS = 11
   const unsubs = [
     listen('todos', normalizeTodo),
     listen('projects', normalizeProject),
@@ -97,6 +98,7 @@ export function createFirestoreStore(uid: string): FirestoreStore {
     listen('statuses', normalizeStatus),
     listen('replies', normalizeReply),
     listen('replyRules', normalizeReplyRule),
+    listen('logins', normalizeLogin),
     // het logboek alleen van de laatste weken (voor de meting)
     listen('replyLog', normalizeLogEntry, where('at', '>=', new Date(Date.now() - LOG_WEEKS * 7 * 86_400_000).toISOString())),
   ]
@@ -214,6 +216,9 @@ export function createFirestoreStore(uid: string): FirestoreStore {
     },
     logReply(entry) {
       setDoc(ref('replyLog', entry.id), entry).catch(fail('logboek'))
+    },
+    updateLogin(id, status) {
+      updateDoc(ref('logins', id), { status, updatedAt: nowISO() }).catch(fail('inlog'))
     },
   }
 }

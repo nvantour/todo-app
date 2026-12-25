@@ -1855,9 +1855,15 @@ button.check.is-small::after {
   overflow: hidden;
 }
 
+.main.is-full {
+  display: flex;
+  flex-direction: column;
+}
+
 .mail-host {
   display: block;
-  height: 100%;
+  flex: 1;
+  min-height: 0;
 }
 
 @media (max-width: 760px) {
@@ -2171,6 +2177,70 @@ button.check.is-small::after {
     bottom: calc(76px + env(safe-area-inset-bottom));
     font-size: 13px;
   }
+}
+
+/* ---------- Opnieuw inloggen (Teams) ---------- */
+
+.login-banners {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 20px;
+}
+
+.main.is-full .login-banners {
+  margin: 10px 12px;
+}
+
+.login-banner {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding: 10px 10px 10px 14px;
+  border: 1px solid var(--danger);
+  border-radius: var(--r-lg);
+  background: var(--surface);
+  font-size: 13px;
+}
+
+.login-banner svg {
+  flex: none;
+  color: var(--danger);
+}
+
+.login-banner p {
+  flex: 1 1 220px;
+  margin: 0;
+}
+
+.login-banner strong {
+  display: block;
+  font-weight: 600;
+}
+
+.login-banner span {
+  color: var(--ink-2);
+}
+
+.login-banner__go,
+.login-banner__done {
+  border: 0;
+  border-radius: 8px;
+  padding: 7px 12px;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  text-decoration: none;
+}
+
+.login-banner__go {
+  background: var(--accent);
+  color: #fff;
+}
+
+.login-banner__done {
+  background: transparent;
+  color: var(--ink-2);
 }
 
 /* ---------- Antwoorden ---------- */

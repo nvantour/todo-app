@@ -20,6 +20,7 @@ import { QuickAddPage } from './views/QuickAddPage'
 import { ConnectPage } from './views/ConnectPage'
 import { LoginScreen } from './views/LoginScreen'
 import { useConnection } from './data/connection'
+import { LoginBanner } from './components/LoginBanner'
 import { UpdateBanner } from './components/UpdateBanner'
 import { openSearch, openSuggestionsPopup, useOverlays } from './ui/overlays'
 
@@ -104,9 +105,13 @@ function Shell() {
       <Sidebar />
       <main className={`main${mail ? ' is-full' : ''}`}>
         {mail ? (
-          <Outlet />
+          <>
+            <LoginBanner />
+            <Outlet />
+          </>
         ) : (
           <div className="content">
+            <LoginBanner />
             <Outlet />
           </div>
         )}

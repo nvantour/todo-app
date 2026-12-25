@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react'
-import type { AppData, CalendarRule, Discussion, NewTodo, Project, Reply, ReplyLogEntry, ReplyRule, Suggestion, TaskStatus, Todo } from '../model/types'
+import type { AppData, CalendarRule, Discussion, NewTodo, Project, Reply, ReplyLogEntry, ReplyRule, Suggestion, TaskStatus, Todo, ToolLogin } from '../model/types'
 import { detectProject } from '../lib/detect'
 import { seedData } from './seed'
 import { buildDiscussion, buildProject, buildRule, buildTodo, nowISO, preparePatch, todoFromSuggestion, toggleChanges } from './logic'
@@ -40,6 +40,8 @@ export interface Store {
   saveReplyRule(rule: ReplyRule): void
   /** Logboek voor de meting: een antwoord dat de deur uitging. */
   logReply(entry: ReplyLogEntry): void
+  /** Inlogbalk: "Ik ben ingelogd". Zetten doet de server. */
+  updateLogin(id: string, status: ToolLogin['status']): void
 }
 
 const KEY = 'todo-app:v2'
@@ -54,7 +56,7 @@ export function createLocalStore(): Store {
       // oudere opslag heeft nog geen 'discussions': val terug op een lege lijst
       if (raw) {
         const saved = JSON.parse(raw) as Partial<AppData>
-        return { ...(saved as AppData), discussions: saved.discussions ?? [], statuses: saved.statuses ?? [], replies: saved.replies ?? [], replyRules: saved.replyRules ?? [], replyLog: saved.replyLog ?? [] }
+        return { ...(saved as AppData), discussions: saved.discussions ?? [], statuses: saved.statuses ?? [], replies: saved.replies ?? [], replyRules: saved.replyRules ?? [], replyLog: saved.replyLog ?? [], logins: saved.logins ?? [] }
       }
     } catch {
       /* opslag niet beschikbaar: start met voorbeelddata */
@@ -166,6 +168,9 @@ export function createLocalStore(): Store {
     logReply(entry) {
       commit({ ...data, replyLog: [...data.replyLog.filter((e) => e.id !== entry.id), entry] })
     },
+    updateLogin(id, status) {
+      commit({ ...data, logins: data.logins.map((l) => (l.id === id ? { ...l, status, updatedAt: nowISO() } : l)) })
+    },
   }
 }
 
@@ -209,6 +214,7 @@ export const store: Store = {
   updateReply: (id, patch) => backend.updateReply(id, patch),
   saveReplyRule: (rule) => backend.saveReplyRule(rule),
   logReply: (entry) => backend.logReply(entry),
+  updateLogin: (id, status) => backend.updateLogin(id, status),
 }
 
 export function useAppData(): AppData {

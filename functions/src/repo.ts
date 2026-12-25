@@ -1,4 +1,4 @@
-import type { CalendarRule, Project, Reply, ReplyLogEntry, ReplyRule, Suggestion, Todo } from '../../src/model/types'
+import type { CalendarRule, Project, Reply, ReplyLogEntry, ReplyRule, Suggestion, Todo, ToolLogin } from '../../src/model/types'
 import type { TokenKind } from './tokens'
 
 /** Een toegangsbewijs. Het document-id is de SHA-256-hash van het token (zo zoek je op hash zonder iets af te lopen). */
@@ -114,6 +114,9 @@ export interface Repo {
   /** Verstuurde antwoorden vanaf `sinceISO` (de app schrijft ze; de server leest alleen). */
   listReplyLog(uid: string, sinceISO: string): Promise<ReplyLogEntry[]>
 
+  /** Inlogs die Claude nodig heeft (balk bovenin de app). */
+  saveLogin(uid: string, login: ToolLogin): Promise<void>
+
   listDevices(uid: string): Promise<PushDevice[]>
   /** Alle apparaten van alle gebruikers (voor de geplande meldingen). */
   listAllDevices(): Promise<PushDevice[]>
@@ -146,6 +149,7 @@ export class MemoryRepo implements Repo {
   replies = new Map<string, Reply[]>()
   replyRules = new Map<string, ReplyRule[]>()
   replyLog = new Map<string, ReplyLogEntry[]>()
+  logins = new Map<string, ToolLogin[]>()
   rules = new Map<string, CalendarRule[]>()
   google = new Map<string, GoogleConnection>()
   googleStates = new Map<string, GoogleState>()
@@ -230,6 +234,10 @@ export class MemoryRepo implements Repo {
   }
   async listReplyLog(uid: string, sinceISO: string) {
     return structuredClone(this.list(this.replyLog, uid).filter((e) => e.at >= sinceISO))
+  }
+
+  async saveLogin(uid: string, login: ToolLogin) {
+    this.upsert(this.list(this.logins, uid), login)
   }
 
   async listDevices(uid: string) {

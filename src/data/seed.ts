@@ -152,6 +152,7 @@ export function seedData(): AppData {
     replies: seedReplies(stamp),
     replyRules: seedReplyRules(),
     replyLog: seedReplyLog(),
+    logins: [{ id: 'teams-transavia', label: 'Teams Transavia', status: 'needed', url: 'claude://code/continue?session=local_voorbeeld', updatedAt: stamp }],
     calendarRules: [{ id: 'qbr', match: 'QBR', titleTemplate: '{titel} voorbereiden', workdaysBefore: 3, enabled: true }],
   }
 }

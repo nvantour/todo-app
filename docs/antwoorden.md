@@ -132,6 +132,7 @@ Een nieuwe ronde van Claude of van de scan (`mergeReply` in `src/data/replies.ts
 
 | Methode | Pad | Wie | Wat |
 |---|---|---|---|
+| POST | `/api/logins` | token of app | `{id: 'teams-transavia'\|'teams-cc', status: 'needed'\|'ok', url?}`: balk "opnieuw inloggen"; `url` alleen `claude://code/…` |
 | POST | `/api/replies` | token of app | `{replies: IncomingReply[]}` → `{created, updated, reopened, closed, skipped}` |
 | GET | `/api/replies?status=approved&channel=teams,slack` | token of app | wachtrij voor het script |
 | POST | `/api/replies/:id/result` | token | `{status: 'sending'|'sent'|'failed', error?}`; alleen approved→sending→sent/failed |

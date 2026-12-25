@@ -1,3 +1,4 @@
+import { LOGIN_LABELS, isClaudeLink } from '../../src/data/logins'
 import { z } from 'zod'
 import { READONLY_BASES } from '../../src/data/replies'
 
@@ -193,6 +194,13 @@ export const replyReactSchema = z.object({
 export const reactionResultSchema = z.object({
   status: z.enum(['sending', 'sent', 'failed']),
   error: z.string().max(500).optional(),
+})
+
+/** Uurronde van Antwoorden: moet Nino ergens opnieuw inloggen? Zet of verwijdert de balk bovenin de app. */
+export const loginSchema = z.object({
+  id: z.string().refine((id) => Object.hasOwn(LOGIN_LABELS, id), 'Onbekende inlog'),
+  status: z.enum(['needed', 'ok']),
+  url: z.string().max(2000).refine(isClaudeLink, 'Alleen een link naar een Claude-sessie').optional(),
 })
 
 export type IncomingReplyInput = z.infer<typeof incomingReplySchema>
