@@ -304,9 +304,9 @@ export class TodoService {
   }
 
   async listReplies(uid: string, filter: { status?: ReplyStatus[]; channel?: ReplyChannel[] } = {}): Promise<Reply[]> {
-    const all = await this.repo.listReplies(uid)
+    const all = await this.repo.listReplies(uid, filter.status)
     return all
-      .filter((r) => (!filter.status || filter.status.includes(r.status)) && (!filter.channel || filter.channel.includes(r.channel)))
+      .filter((r) => (!filter.channel || filter.channel.includes(r.channel)))
       .sort((a, b) => (a.approvedAt ?? a.createdAt).localeCompare(b.approvedAt ?? b.createdAt))
   }
 
@@ -346,7 +346,8 @@ export class TodoService {
    * Ook van afgehandelde kaarten: "Klaar zo?" sluit de kaart terwijl de emoji nog moet.
    */
   async listReactions(uid: string, filter: { status?: ReactionStatus[]; channel?: ReplyChannel[] } = {}): Promise<{ replyId: string; channel: ReplyChannel; title: string; url: string | null; target: Reply['target']; reaction: ReactionRequest }[]> {
-    const all = await this.repo.listReplies(uid)
+    // De wachter vraagt dit elke 15 s: met een status alleen de kaarten lezen waar iets klaarstaat.
+    const all = await (filter.status ? this.repo.listRepliesWithReactions(uid, filter.status) : this.repo.listReplies(uid))
     const out = []
     for (const r of all) {
       if (filter.channel && !filter.channel.includes(r.channel)) continue

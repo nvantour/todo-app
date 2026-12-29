@@ -15,6 +15,8 @@ const HERE = path.dirname(fileURLToPath(import.meta.url))
 const API = (process.env.TODO_APP_API || 'https://work-apps-48770.web.app/api').replace(/\/$/, '')
 const STATE = path.join(os.homedir(), '.config', 'todo-app', 'claude-sender-state.json')
 const INTERVAL = Number(process.env.CLAUDE_SENDER_INTERVAL || 15) * 1000
+// Mislukte onderdelen zijn alleen voor een melding; minder vaak kijken scheelt databasekosten.
+const FAILED_EVERY = 5 * 60_000
 const RUN_TIMEOUT = 10 * 60_000
 const MODEL = process.env.CLAUDE_SENDER_MODEL || 'sonnet'
 const ONCE = process.argv.includes('--once')
@@ -107,6 +109,8 @@ function runClaude() {
 
 const labelOf = (x) => (x.reaction ? `${x.title} (${x.reaction.emoji})` : x.title)
 
+let failedAt = 0
+
 async function round(state) {
   const q = await queue('todo')
   const { keys, todo, givenUp } = pending(q, state.attempts)
@@ -123,8 +127,10 @@ async function round(state) {
     state.attempts = countAttempts(todo, [...after.replies.map(replyKey), ...after.reactions.map(reactionKey)], state.attempts)
   } else if (!keys.length) state.attempts = {}
 
-  // Meldingen voor wat mislukt is (één keer per onderdeel).
+  // Meldingen voor wat mislukt is (één keer per onderdeel): elke 5 minuten, en meteen nadat Claude iets probeerde.
+  if (!todo.length && Date.now() - failedAt < FAILED_EVERY) return saveState(state)
   const failed = await queue('failed')
+  failedAt = Date.now()
   const items = [
     ...failed.replies.map((r) => ({ key: `${replyKey(r)}@${r.updatedAt}`, channel: r.channel, what: 'Antwoord', label: labelOf(r), error: r.error })),
     ...failed.reactions.map((x) => ({ key: `${reactionKey(x)}@${x.reaction.doneAt}`, channel: x.channel, what: `Emoji ${x.reaction.emoji}`, label: labelOf(x), error: x.reaction.error })),

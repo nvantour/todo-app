@@ -286,6 +286,7 @@ export async function runReplyScan(deps: ScanDeps, uid: string): Promise<ReplySc
     let myReactions: MyReactions = new Map()
     let mail: MailRead | null = null
     const before = await repo.listReplies(uid)
+    await repo.repairReactionStatuses(uid, before).catch((e) => deps.onError?.(e))
     if (hasChat(conn)) {
       try {
         const chatCutoff = new Date(now - CHAT_DAYS * DAY).toISOString()

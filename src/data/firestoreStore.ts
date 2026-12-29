@@ -6,7 +6,7 @@ import type { Store } from './store'
 import { buildDiscussion, buildProject, buildRule, buildTodo, normalizeDiscussion, normalizeLabel, normalizeProject, normalizeRule, normalizeSuggestion, normalizeTodo, nowISO, preparePatch, todoFromSuggestion, toggleChanges } from './logic'
 import { seedProjects } from './seed'
 import { normalizeStatus } from './board'
-import { normalizeReply } from './replies'
+import { normalizeReply, reactionStatuses } from './replies'
 import { normalizeLogin } from './logins'
 import { LOG_WEEKS, normalizeLogEntry, normalizeReplyRule } from './replyRules'
 import { getFirebaseApp } from './session'
@@ -209,7 +209,9 @@ export function createFirestoreStore(uid: string): FirestoreStore {
     updateReply(id, patch) {
       const { id: _ignored, ...rest } = patch
       void _ignored
-      updateDoc(ref('replies', id), { ...rest, updatedAt: nowISO() }).catch(fail('antwoord'))
+      // zoekveld voor de emoji-wachtrij meeschrijven, anders vindt de wachter de emoji niet
+      const found = rest.reactionQueue ? { reactionStatuses: reactionStatuses(rest.reactionQueue) } : {}
+      updateDoc(ref('replies', id), { ...rest, ...found, updatedAt: nowISO() }).catch(fail('antwoord'))
     },
     saveReplyRule(rule) {
       setDoc(ref('replyRules', rule.id), rule).catch(fail('regel'))

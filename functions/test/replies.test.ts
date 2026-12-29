@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { Reply } from '../../src/model/types'
 import type { GoogleService } from '../src/google'
 import { UID, call, personalToken, setup } from './helpers'
@@ -218,6 +218,30 @@ describe('antwoorden: emoji', () => {
     const res = await call(deps, 'GET', '/reactions', undefined, auth, { status: 'queued', channel: 'teams,slack' })
     const list = (res.body as { reactions: { replyId: string; reaction: { id: string } }[] }).reactions
     expect(list.map((x) => [x.replyId, x.reaction.id])).toEqual([[reply.id, 'q1']])
+  })
+
+  it('wachtrijen lezen alleen kaarten waar iets klaarstaat, nooit de hele verzameling', async () => {
+    const { deps, auth, reply, repo } = await withQueue('approved')
+    const all = vi.spyOn(repo, 'listReplies')
+    const found = vi.spyOn(repo, 'listRepliesWithReactions')
+    await call(deps, 'GET', '/replies', undefined, auth, { status: 'approved', channel: 'teams,slack' })
+    await call(deps, 'GET', '/reactions', undefined, auth, { status: 'queued', channel: 'teams,slack' })
+    expect(all.mock.calls).toEqual([[UID, ['approved']]])
+    expect(found.mock.calls).toEqual([[UID, ['queued']]])
+    // na het zetten van de emoji komt de kaart niet meer mee
+    await call(deps, 'POST', `/replies/${reply.id}/reactions/q1/result`, { status: 'sending' }, auth)
+    expect(await repo.listRepliesWithReactions(UID, ['queued'])).toEqual([])
+    expect(await repo.listRepliesWithReactions(UID, ['sending'])).toHaveLength(1)
+  })
+
+  it('repareert het zoekveld van een kaart die een oude app-versie schreef', async () => {
+    const { repo, reply } = await withQueue()
+    const raw = (repo as unknown as { list(m: unknown, uid: string): Reply[]; replies: unknown }).list((repo as unknown as { replies: unknown }).replies, UID)
+    delete raw.find((r) => r.id === reply.id)!.reactionStatuses
+    expect(await repo.listRepliesWithReactions(UID, ['queued'])).toEqual([])
+    expect(await repo.repairReactionStatuses(UID, await repo.listReplies(UID))).toBe(1)
+    expect(await repo.listRepliesWithReactions(UID, ['queued'])).toHaveLength(1)
+    expect(await repo.repairReactionStatuses(UID, await repo.listReplies(UID))).toBe(0)
   })
 
   it('verzendscript: wachtend → bezig → gezet; de emoji komt onder het bericht', async () => {

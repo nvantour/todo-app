@@ -238,6 +238,11 @@ export interface Reply {
   updatedAt: string
   /** Emoji die Nino vanuit de app op berichten van dit gesprek zet (nieuwste laatst). */
   reactionQueue?: ReactionRequest[]
+  /**
+   * De statussen die in `reactionQueue` voorkomen. Alleen om op te zoeken: de database kan niet in de wachtrij zelf
+   * filteren, en alle kaarten lezen kost geld. Wordt bij elke opslag afgeleid (zie reactionStatuses).
+   */
+  reactionStatuses?: ReactionStatus[]
   /** Groep op de tab, gekozen door Claude. Ontbreekt = "Even checken". */
   group?: ReplyGroup
   /** Voorstel voor het vinkje "Op je lijst", in één zin (Claude). Ontbreekt = geen taakvoorstel. */

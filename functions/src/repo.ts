@@ -1,4 +1,5 @@
-import type { CalendarRule, Project, Reply, ReplyLogEntry, ReplyRule, Suggestion, Todo, ToolLogin } from '../../src/model/types'
+import type { CalendarRule, Project, ReactionStatus, Reply, ReplyLogEntry, ReplyRule, ReplyStatus, Suggestion, Todo, ToolLogin } from '../../src/model/types'
+import { reactionStatuses, staleReactionStatuses } from '../../src/data/replies'
 import type { TokenKind } from './tokens'
 
 /** Een toegangsbewijs. Het document-id is de SHA-256-hash van het token (zo zoek je op hash zonder iets af te lopen). */
@@ -105,7 +106,12 @@ export interface Repo {
   consumeGoogleState(hash: string): Promise<GoogleState | null>
 
   /** Tab Antwoorden. */
-  listReplies(uid: string): Promise<Reply[]>
+  /** Alle kaarten, of alleen die met deze statussen. Elke gelezen kaart kost geld: filter hier, niet erna. */
+  listReplies(uid: string, status?: ReplyStatus[]): Promise<Reply[]>
+  /** Alleen kaarten met een emoji-verzoek in een van deze statussen (via het zoekveld `reactionStatuses`). */
+  listRepliesWithReactions(uid: string, status: ReactionStatus[]): Promise<Reply[]>
+  /** Zoekveld `reactionStatuses` goedzetten bij kaarten waar het ontbreekt of niet klopt (oude app-versie). Geeft het aantal. */
+  repairReactionStatuses(uid: string, replies: Reply[]): Promise<number>
   getReply(uid: string, id: string): Promise<Reply | null>
   saveReply(uid: string, reply: Reply): Promise<void>
   /** Regels en stijl: regels, lessen en stil archiveren. */
@@ -216,15 +222,26 @@ export class MemoryRepo implements Repo {
     return structuredClone(s)
   }
 
-  async listReplies(uid: string) {
-    return structuredClone(this.list(this.replies, uid))
+  async listReplies(uid: string, status?: ReplyStatus[]) {
+    return structuredClone(this.list(this.replies, uid).filter((r) => !status || status.includes(r.status)))
+  }
+  async listRepliesWithReactions(uid: string, status: ReactionStatus[]) {
+    return structuredClone(this.list(this.replies, uid).filter((r) => r.reactionStatuses?.some((s) => status.includes(s))))
+  }
+  async repairReactionStatuses(uid: string, replies: Reply[]) {
+    const wrong = replies.filter(staleReactionStatuses)
+    for (const { id } of wrong) {
+      const r = this.list(this.replies, uid).find((x) => x.id === id)
+      if (r) r.reactionStatuses = reactionStatuses(r.reactionQueue)
+    }
+    return wrong.length
   }
   async getReply(uid: string, id: string) {
     const r = this.list(this.replies, uid).find((x) => x.id === id)
     return r ? structuredClone(r) : null
   }
   async saveReply(uid: string, reply: Reply) {
-    this.upsert(this.list(this.replies, uid), reply)
+    this.upsert(this.list(this.replies, uid), { ...reply, reactionStatuses: reactionStatuses(reply.reactionQueue) })
   }
   async listReplyRules(uid: string) {
     return structuredClone(this.list(this.replyRules, uid))

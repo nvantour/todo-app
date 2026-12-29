@@ -1,4 +1,4 @@
-import type { AppData, ReactionRequest, Reply, AirtableAction, AirtableStep, ReplyChannel, ReplyGroup, ReplyMessage, ReplyOrder, ReplyReaction, ReplyStatus, ReplyTarget, ReplyTest, ReplyZaak } from '../model/types'
+import type { AppData, ReactionRequest, ReactionStatus, Reply, AirtableAction, AirtableStep, ReplyChannel, ReplyGroup, ReplyMessage, ReplyOrder, ReplyReaction, ReplyStatus, ReplyTarget, ReplyTest, ReplyZaak } from '../model/types'
 
 /** Wat Claude (met concept) of de scan op de server (zonder concept: `draft` leeg) aanlevert voor één gesprek. */
 export interface IncomingReply {
@@ -345,6 +345,16 @@ export const withReaction = (messages: ReplyMessage[], req: ReactionRequest): Re
 
 /** Wat er onder een bericht staat: de reacties uit de bron, plus emoji van Nino die nog onderweg of mislukt zijn. */
 export type ShownReaction = ReplyReaction & { state?: 'pending' | 'failed'; error?: string | null }
+
+/** Zoekveld voor de database: welke statussen staan er in de wachtrij? Meeschrijven zodra `reactionQueue` verandert. */
+export function reactionStatuses(queue: ReactionRequest[] | undefined): ReactionStatus[] {
+  return [...new Set((queue ?? []).map((q) => q.status))].sort()
+}
+
+/** Klopt het zoekveld niet (meer) met de wachtrij? Een kaart zonder emoji en zonder zoekveld is goed. */
+export function staleReactionStatuses(r: Pick<Reply, 'reactionQueue' | 'reactionStatuses'>): boolean {
+  return reactionStatuses(r.reactionQueue).join() !== [...(r.reactionStatuses ?? [])].sort().join()
+}
 
 export function shownReactions(reply: Pick<Reply, 'reactionQueue'>, m: ReplyMessage): ShownReaction[] {
   const out: ShownReaction[] = [...(m.reactions ?? [])].filter((r) => r.count > 0)

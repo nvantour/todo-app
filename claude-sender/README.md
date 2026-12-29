@@ -9,6 +9,7 @@ Vervangt voor nu het verzendscript op de Mac mini (`reply-sender/`), die niet in
    of keurt een Teams/Slack-antwoord goed met het vinkje (status `approved`).
 2. `watch.mjs` kijkt elke 15 s (`GET /api/replies?status=approved&channel=teams,slack` en
    `GET /api/reactions?status=queued&channel=teams,slack`, met `TODO_APP_TOKEN`).
+   Mislukte onderdelen (voor de melding) bekijkt hij elke 5 minuten en direct na een Claude-ronde: scheelt databasekosten.
 3. Staat er iets klaar, dan start hij `claude -p` met `opdracht.md`, met `--chrome`, model `sonnet`,
    `--permission-mode dontAsk` en alleen deze tools: de vier wachtrij-tools van de todo-koppeling, vier Slack-tools
    (emoji, bericht, thread/kanaal lezen) en Claude in Chrome.
