@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto'
 import type { Reply } from '../../src/model/types'
 import { logEntry } from '../../src/data/replyRules'
 import { postAirtableComment } from './airtable'
+import { withAirtableMentions } from './airtableMentions'
 import { HttpError, badRequest } from './errors'
 import type { GoogleService } from './google'
 import type { PushService } from './push'
@@ -30,7 +31,9 @@ export async function deliver(deps: DeliverDeps, uid: string, reply: Reply, text
     if (!token) throw new HttpError(503, 'not_configured', 'Airtable is nog niet ingesteld op de server (AIRTABLE_API_TOKEN).')
     const { baseId, tableId, recordId, parentCommentId } = reply.target
     if (!baseId || !tableId || !recordId) throw badRequest('Onbekend op welk Airtable-record deze reactie hoort.', 'no_target')
-    return postAirtableComment(token, { baseId, tableId, recordId, parentCommentId }, text, deps.fetch)
+    // "@Naam" wordt een echte tag; lukt dat niet, dan gaat er niets weg.
+    const tagged = await withAirtableMentions(token, { baseId, tableId, recordId }, text, deps.fetch)
+    return postAirtableComment(token, { baseId, tableId, recordId, parentCommentId }, tagged, deps.fetch)
   }
   throw badRequest('Dit kanaal verstuurt niet via de server.', 'wrong_channel')
 }
