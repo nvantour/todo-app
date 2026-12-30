@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Reply, ReplyMessage } from '../model/types'
-import { actionKey, canOrder, canRunAction, mergeAction, orderPending, addMine, answeredByMe, buildReaction, canReact, enqueue, groupOf, mergeMessages, mergeReply, normalizeReply, recentlyClosed, shownReactions, snoozedReplies, stepReaction, visibleReplies, waitingReplies, type IncomingReply } from './replies'
+import { actionKey, answerOrder, canRunAction, canSendSide, mergeAction, orderPending, addMine, answeredByMe, buildReaction, canReact, enqueue, groupOf, mergeMessages, mergeReply, normalizeReply, recentlyClosed, shownReactions, snoozedReplies, stepReaction, visibleReplies, waitingReplies, type IncomingReply } from './replies'
 
 const msg = (over: Partial<ReplyMessage> = {}): ReplyMessage => ({ author: 'Mark', text: 'Staat ID66 al live?', at: '2026-11-23T09:01:00Z', ...over })
 const card = (over: Partial<Reply> = {}): Reply => ({ ...normalizeReply('r1', { channel: 'gchat', target: { space: 'spaces/A' }, messages: [msg({ id: 'spaces/A/messages/m1' })] }), ...over })
@@ -220,9 +220,13 @@ describe('actie in Airtable en opdracht aan Claude', () => {
     expect(again.reply.order).toBeUndefined()
   })
 
-  it('een opdracht geven kan op Airtable-kaarten en op gesprekken over tests', () => {
-    expect(canOrder({ channel: 'airtable' })).toBe(true)
-    expect(canOrder({ channel: 'teams', tests: [{ id: 'ID66', status: 'Live' }] })).toBe(true)
-    expect(canOrder({ channel: 'mail' })).toBe(false)
+  it('antwoord op een opdracht: alleen uitleg laat een oud voorstel vervallen, een verstuurd bericht blijft staan', () => {
+    const order = { text: 'Vraag Yuran', at: '2026-12-30T10:00:00Z' }
+    const side = { to: 'Yuran', space: 'spaces/B', text: 'Hoe kan dit?', status: 'proposed' as const }
+    expect(canSendSide({ side, order })).toBe(false)
+    const note = answerOrder(card({ order, side }), { note: 'Niet gevonden.' }, '2026-12-30T10:01:00Z')
+    expect(note).toMatchObject({ side: null, order: { note: 'Niet gevonden.', answeredAt: '2026-12-30T10:01:00Z' } })
+    expect(answerOrder(card({ order, side: { ...side, status: 'sent' } }), { note: 'Ok.' }, 'x')?.side?.status).toBe('sent')
+    expect(answerOrder(card({ side }), { note: 'x' }, 'x')).toBeNull()
   })
 })

@@ -4,12 +4,12 @@ import { authenticate, type AuthDeps, type AuthResult } from './auth'
 import { buildBrief } from './brief'
 import { runCapture, type AiCapture } from './capture'
 import { HttpError, badRequest, notFound } from './errors'
-import { loginSchema, airtableResolveSchema, captureSchema, deviceSchema, newTodoSchema, patchTodoSchema, reactionResultSchema, replyActionSchema, replyReactSchema, replyResultSchema, replySendSchema, repliesInSchema, scheduleSchema, suggestionSchema } from './schemas'
+import { loginSchema, airtableResolveSchema, captureSchema, deviceSchema, newTodoSchema, patchTodoSchema, reactionResultSchema, replyActionSchema, replyReactSchema, replyResultSchema, replySendSchema, replySideSchema, repliesInSchema, scheduleSchema, suggestionSchema } from './schemas'
 import type { ReactionStatus, ReplyChannel, ReplyStatus } from '../../src/model/types'
 import { detectClient, parseFilter, type TodoService } from './service'
 import { generateToken, hashToken } from './tokens'
 import { postAirtableComment, resolveAirtable, runAirtableAction } from './airtable'
-import { actionKey, orderPending } from '../../src/data/replies'
+import { actionKey, canSendSide, orderPending } from '../../src/data/replies'
 import { runCalendarScan, type PrepJudge } from './calendarScan'
 import { runReplyScan } from './replyScan'
 import type { GoogleService } from './google'
@@ -165,7 +165,7 @@ async function route(req: ApiRequest, deps: ApiDeps): Promise<ApiResponse> {
   }
 
   if (path === '/google' || path.startsWith('/google/')) return google(method, path, auth, deps)
-  if (path === '/replies' || path.startsWith('/replies/') || path === '/reactions') return replies(req, method, path, auth, deps)
+  if (path === '/replies' || path.startsWith('/replies/') || path === '/reactions' || path === '/orders') return replies(req, method, path, auth, deps)
 
   if (path === '/logins' && method === 'POST') {
     const { id, status, url } = parseBody(loginSchema, req.body)
@@ -293,6 +293,8 @@ const list = (v: string | undefined) => (v ? v.split(',').map((x) => x.trim()).f
  * - GET /replies?status=approved&channel=teams,slack: het verzendscript haalt de wachtrij op.
  * - POST /replies/:id/result: het verzendscript meldt voortgang (sending → sent/failed).
  * - POST /replies/:id/send: Google Chat of Airtable versturen — alleen vanuit de app (vinkje), nooit met een token van Claude.
+ * - POST /replies/:id/side: bericht aan iemand anders (Google Chat) — alleen vanuit de app (vinkje), nooit met een token van Claude.
+ * - GET /orders: opdrachten van Nino die nog niemand oppakte, voor de wachter op de laptop (alleen id en tijd).
  * - POST /replies/:id/react: emoji op een Google Chat-bericht — alleen vanuit de app.
  * - GET /replies/:id/older?before=<ISO>: eerdere berichten van een Google Chat-gesprek teruglezen — alleen vanuit de app; niets wordt opgeslagen.
  * - POST /replies/:id/action: de actie op de kaart uitvoeren in Airtable — alleen vanuit de app (vinkje), nooit met een token van Claude.
@@ -314,6 +316,22 @@ async function replies(req: ApiRequest, method: string, path: string, auth: Auth
     const status = list(req.query.status) as ReactionStatus[] | undefined
     const channel = list(req.query.channel) as ReplyChannel[] | undefined
     return json(200, { reactions: await service.listReactions(auth.uid, { status, channel }) })
+  }
+  if (path === '/orders' && method === 'GET') {
+    return json(200, { orders: (await service.listOrders(auth.uid)).map((r) => ({ id: r.id, title: r.title, at: r.order!.at })) })
+  }
+  const side = /^\/replies\/([^/]+)\/side$/.exec(path)
+  if (side && method === 'POST') {
+    if (auth.via !== 'idToken') throw new HttpError(403, 'forbidden', 'Versturen kan alleen vanuit de app zelf, met het vinkje.')
+    const { text, space } = parseBody(replySideSchema, req.body)
+    const reply = await service.getReply(auth.uid, decodeURIComponent(side[1]))
+    if (!reply.side) throw badRequest('Op deze kaart staat geen bericht aan iemand anders.', 'no_side')
+    if (reply.side.space !== space) throw new HttpError(409, 'side_changed', 'Het bericht op deze kaart is intussen veranderd. Er is niets verstuurd; kijk opnieuw.')
+    // De app zet hem op 'sending' vlak voor deze aanroep; een verstuurd bericht gaat nooit twee keer.
+    if (reply.side.status !== 'sending' && !canSendSide(reply)) throw new HttpError(409, 'side_done', 'Dit bericht is al verstuurd of vervangen.')
+    const g = need(deps.google, 'Koppelen met Google is nog niet ingesteld op de server.')
+    await g.sendChatTo(auth.uid, space, reply.side.to, text)
+    return json(200, { sent: true })
   }
   const reactionResult = /^\/replies\/([^/]+)\/reactions\/([^/]+)\/result$/.exec(path)
   if (reactionResult && method === 'POST') {

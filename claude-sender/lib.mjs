@@ -5,11 +5,13 @@ export const MAX_ATTEMPTS = 2
 
 /** Sleutel per onderdeel: een antwoord (reply-id) of een emoji (reply-id/emoji-id). */
 export const replyKey = (r) => `reply:${r.id}`
+/** Een opdracht aan Claude; met het tijdstip, zodat een nieuwe opdracht op dezelfde kaart opnieuw telt. */
+export const orderKey = (o) => `order:${o.id}@${o.at}`
 export const reactionKey = (x) => `emoji:${x.replyId}/${x.reaction.id}`
 
 /** Wat staat klaar en mag (nog) geprobeerd worden? */
-export function pending({ replies = [], reactions = [] }, attempts = {}) {
-  const keys = [...replies.map(replyKey), ...reactions.map(reactionKey)]
+export function pending({ replies = [], reactions = [], orders = [] }, attempts = {}) {
+  const keys = [...replies.map(replyKey), ...reactions.map(reactionKey), ...orders.map(orderKey)]
   return { keys, todo: keys.filter((k) => (attempts[k] ?? 0) < MAX_ATTEMPTS), givenUp: keys.filter((k) => (attempts[k] ?? 0) >= MAX_ATTEMPTS) }
 }
 
@@ -27,6 +29,15 @@ export function countAttempts(before, after, attempts = {}) {
 export function newFailures(failed, notified = []) {
   const seen = new Set(notified)
   return failed.filter((f) => !seen.has(f.key))
+}
+
+/**
+ * Koppelingen voor een opdracht: de todo-app, en van Nino's eigen koppelingen alleen Google Chat en Airtable.
+ * `config` = de inhoud van ~/.claude.json. Wat er niet staat, doet gewoon niet mee.
+ */
+export function orderServers(config, todo) {
+  const all = Object.assign({}, ...Object.values(config?.projects ?? {}).map((p) => p?.mcpServers ?? {}), config?.mcpServers ?? {})
+  return { todo, ...Object.fromEntries(['google-chat', 'airtable'].filter((n) => all[n]).map((n) => [n, all[n]])) }
 }
 
 /** Waar een klik op een melding naartoe gaat. `app` = bundle-id van de app die de link opent. */

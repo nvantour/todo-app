@@ -94,6 +94,26 @@ const replyMessageSchema = z.object({
     .optional(),
 })
 
+const airtableActionSchema = z
+  .object({
+    label: z.string().trim().min(1).max(60),
+    steps: z
+      .array(
+        z.object({
+          baseId: z.string().regex(/^app[A-Za-z0-9]{14}$/).refine((id) => !READONLY_BASES[id], 'In deze base wijzigen we niets (alleen lezen)'),
+          tableId: z.string().regex(/^tbl[A-Za-z0-9]{14}$/),
+          recordId: z.string().regex(/^rec[A-Za-z0-9]{14}$/),
+          record: z.string().trim().min(1).max(120),
+          field: z.string().trim().min(1).max(120),
+          from: z.string().trim().max(200),
+          to: z.string().trim().min(1, 'Een veld leegmaken kan niet').max(200),
+        }),
+      )
+      .min(1)
+      .max(4),
+    letOp: z.string().trim().min(1).max(400).optional(),
+  })
+
 export const incomingReplySchema = z.object({
   channel: z.enum(['mail', 'gchat', 'slack', 'teams', 'airtable']),
   externalId: z.string().trim().min(1).max(300),
@@ -148,26 +168,7 @@ export const incomingReplySchema = z.object({
     )
     .max(6)
     .optional(),
-  action: z
-    .object({
-      label: z.string().trim().min(1).max(60),
-      steps: z
-        .array(
-          z.object({
-            baseId: z.string().regex(/^app[A-Za-z0-9]{14}$/).refine((id) => !READONLY_BASES[id], 'In deze base wijzigen we niets (alleen lezen)'),
-            tableId: z.string().regex(/^tbl[A-Za-z0-9]{14}$/),
-            recordId: z.string().regex(/^rec[A-Za-z0-9]{14}$/),
-            record: z.string().trim().min(1).max(120),
-            field: z.string().trim().min(1).max(120),
-            from: z.string().trim().max(200),
-            to: z.string().trim().min(1, 'Een veld leegmaken kan niet').max(200),
-          }),
-        )
-        .min(1)
-        .max(4),
-      letOp: z.string().trim().min(1).max(400).optional(),
-    })
-    .optional(),
+  action: airtableActionSchema.optional(),
   orderNote: z.string().trim().min(1).max(600).optional(),
 })
 
@@ -183,6 +184,20 @@ export const replySendSchema = z.object({ text: z.string().trim().min(1).max(10_
 
 /** Alleen de app: de actie op de kaart uitvoeren. `key` = de vingerafdruk van de actie die Nino aanvinkte (actionKey). */
 export const replyActionSchema = z.object({ key: z.string().min(1).max(4000) })
+
+const chatSpace = z.string().trim().regex(/^spaces\/[A-Za-z0-9_-]+$/, 'Geen geldige Google Chat-space (spaces/...)')
+
+/** Claude: het antwoord op een opdracht van Nino. Minstens één onderdeel. */
+export const orderAnswerFields = {
+  id: z.string().trim().min(1).max(100),
+  draft: z.string().trim().min(1).max(10_000).optional(),
+  side: z.object({ to: z.string().trim().min(1).max(200), space: chatSpace, text: z.string().trim().min(1).max(4000) }).optional(),
+  action: airtableActionSchema.optional(),
+  note: z.string().trim().min(1).max(1500).optional(),
+}
+
+/** Alleen de app: het bericht aan iemand anders versturen. `space` = waar het heen gaat volgens wat Nino zag. */
+export const replySideSchema = z.object({ text: z.string().trim().min(1).max(4000), space: chatSpace })
 
 /** Alleen de app: emoji op een Google Chat-bericht. */
 export const replyReactSchema = z.object({

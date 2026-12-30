@@ -21,7 +21,7 @@ describe('MCP-tools', () => {
   it('biedt precies de afgesproken tools aan', async () => {
     const { client } = await connect()
     const names = (await client.listTools()).tools.map((t) => t.name).sort()
-    expect(names).toEqual(['add_todo', 'close_replies', 'complete_todo', 'get_brief', 'list_projects', 'list_reaction_queue', 'list_replies', 'list_reply_log', 'list_reply_rules', 'list_send_queue', 'list_todos', 'report_reaction_result', 'report_reply_result', 'save_reply_drafts', 'save_reply_lessons', 'schedule_todo', 'suggest_todo', 'update_todo'])
+    expect(names).toEqual(['add_todo', 'answer_order', 'close_replies', 'complete_todo', 'get_brief', 'list_orders', 'list_projects', 'list_reaction_queue', 'list_replies', 'list_reply_log', 'list_reply_rules', 'list_send_queue', 'list_todos', 'report_reaction_result', 'report_reply_result', 'save_reply_drafts', 'save_reply_lessons', 'schedule_todo', 'suggest_todo', 'update_todo'])
   })
 
   it('regels en stijl: Claude leest regels, slaat lessen op en leest wat er verstuurd is', async () => {

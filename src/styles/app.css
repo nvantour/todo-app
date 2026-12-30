@@ -4198,12 +4198,14 @@ body.is-talk-dragging * {
   border-color: var(--danger);
 }
 
-.reply-action.is-done {
+.reply-action.is-done,
+.reply-action.is-sent {
   border-color: var(--line-strong);
   background: transparent;
 }
 
-.reply-action.is-done .reply-action__mark {
+.reply-action.is-done .reply-action__mark,
+.reply-action.is-sent .reply-action__mark {
   color: var(--ink-3);
 }
 
@@ -4297,6 +4299,17 @@ body.is-talk-dragging * {
   margin-top: 4px;
   color: var(--ink-3);
   font-size: 12px;
+}
+
+/* Bericht aan iemand anders: de tekst is een gewoon tekstvak in het voorstel. */
+.reply .reply-side__text {
+  width: 100%;
+  margin-top: 2px;
+  min-height: 60px;
+  max-height: 260px;
+  field-sizing: content;
+  border-radius: 6px;
+  background: var(--surface);
 }
 
 /* Telefoon: Intrekken komt onder het voorstel, en de knop onder het opdrachtveld. */

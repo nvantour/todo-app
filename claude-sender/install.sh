@@ -9,7 +9,7 @@ LABEL="nl.onlinedialogue.claude-sender"
 PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
 
 mkdir -p "$DEST"
-cp "$SRC"/watch.mjs "$SRC"/lib.mjs "$SRC"/notify.mjs "$SRC"/opdracht.md "$SRC"/run.sh "$DEST"/
+cp "$SRC"/watch.mjs "$SRC"/lib.mjs "$SRC"/notify.mjs "$SRC"/opdracht.md "$SRC"/opdracht-ai.md "$SRC"/run.sh "$DEST"/
 chmod +x "$DEST/run.sh"
 
 cat > "$PLIST" <<PLIST

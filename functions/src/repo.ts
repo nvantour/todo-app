@@ -1,5 +1,5 @@
 import type { CalendarRule, Project, ReactionStatus, Reply, ReplyLogEntry, ReplyRule, ReplyStatus, Suggestion, Todo, ToolLogin } from '../../src/model/types'
-import { reactionStatuses, staleReactionStatuses } from '../../src/data/replies'
+import { orderPending, reactionStatuses, staleReactionStatuses } from '../../src/data/replies'
 import type { TokenKind } from './tokens'
 
 /** Een toegangsbewijs. Het document-id is de SHA-256-hash van het token (zo zoek je op hash zonder iets af te lopen). */
@@ -110,6 +110,8 @@ export interface Repo {
   listReplies(uid: string, status?: ReplyStatus[]): Promise<Reply[]>
   /** Alleen kaarten met een emoji-verzoek in een van deze statussen (via het zoekveld `reactionStatuses`). */
   listRepliesWithReactions(uid: string, status: ReactionStatus[]): Promise<Reply[]>
+  /** Kaarten met een opdracht van Nino die Claude nog niet oppakte (via het zoekveld `orderOpen`). */
+  listRepliesWithOrder(uid: string): Promise<Reply[]>
   /** Zoekveld `reactionStatuses` goedzetten bij kaarten waar het ontbreekt of niet klopt (oude app-versie). Geeft het aantal. */
   repairReactionStatuses(uid: string, replies: Reply[]): Promise<number>
   getReply(uid: string, id: string): Promise<Reply | null>
@@ -228,6 +230,9 @@ export class MemoryRepo implements Repo {
   async listRepliesWithReactions(uid: string, status: ReactionStatus[]) {
     return structuredClone(this.list(this.replies, uid).filter((r) => r.reactionStatuses?.some((s) => status.includes(s))))
   }
+  async listRepliesWithOrder(uid: string) {
+    return structuredClone(this.list(this.replies, uid).filter((r) => r.orderOpen))
+  }
   async repairReactionStatuses(uid: string, replies: Reply[]) {
     const wrong = replies.filter(staleReactionStatuses)
     for (const { id } of wrong) {
@@ -241,7 +246,7 @@ export class MemoryRepo implements Repo {
     return r ? structuredClone(r) : null
   }
   async saveReply(uid: string, reply: Reply) {
-    this.upsert(this.list(this.replies, uid), { ...reply, reactionStatuses: reactionStatuses(reply.reactionQueue) })
+    this.upsert(this.list(this.replies, uid), { ...reply, reactionStatuses: reactionStatuses(reply.reactionQueue), orderOpen: orderPending(reply) })
   }
   async listReplyRules(uid: string) {
     return structuredClone(this.list(this.replyRules, uid))

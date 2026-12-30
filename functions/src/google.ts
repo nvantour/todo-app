@@ -61,6 +61,13 @@ export const hasChatReact = (c: Pick<GoogleConnection, 'scopes'>) => c.scopes.in
 
 export const hasMail = (c: Pick<GoogleConnection, 'scopes'>) => c.scopes.includes(SCOPE_GMAIL_MODIFY) && c.scopes.includes(SCOPE_GMAIL_SETTINGS)
 
+/** Zelfde naam? Alle woorden van de kortste moeten in de langste zitten ("Yuran" = "Yuran van den Bosch"). */
+export function sameName(a: string, b: string): boolean {
+  const words = (s: string) => s.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '').split(/[^\p{L}\p{N}]+/u).filter(Boolean)
+  const [short, long] = [words(a), words(b)].sort((x, y) => x.length - y.length)
+  return short.length > 0 && short.every((w) => long.includes(w))
+}
+
 export class GoogleService {
   private fetchImpl: Fetch
   private now: () => Date
@@ -179,6 +186,23 @@ export class GoogleService {
     const conn = await this.connection(uid)
     if (!hasChatSend(conn)) throw new HttpError(409, 'google_chat_send_scope', 'Versturen in Google Chat is nog niet toegestaan. Koppel Google opnieuw in Instellingen.')
     await (await this.api(uid)).createMessage(space, text, thread)
+  }
+
+  /**
+   * Bericht aan iemand anders dan in het gesprek (alleen na het vinkje). Claude zocht de space op, dus eerst nakijken
+   * of die klopt met de naam die Nino op de kaart zag: bij een DM de andere persoon, bij een groep de naam van de space.
+   */
+  async sendChatTo(uid: string, space: string, to: string, text: string): Promise<void> {
+    const api = await this.api(uid)
+    const conn = await this.connection(uid)
+    const info = (await api.listSpaces()).find((s) => s.name === space)
+    if (!info) throw new HttpError(409, 'wrong_recipient', 'Dit gesprek staat niet in jouw Google Chat. Er is niets verstuurd.')
+    const names =
+      info.spaceType === 'DIRECT_MESSAGE'
+        ? (await api.listMembers(space)).filter((m) => m.name !== `users/${conn.googleId}`).map((m) => m.displayName ?? '')
+        : [info.displayName ?? '']
+    if (!names.some((n) => sameName(n, to))) throw new HttpError(409, 'wrong_recipient', `Dit gesprek is niet met ${to}${names[0] ? ` maar met ${names[0]}` : ''}. Er is niets verstuurd.`)
+    await this.sendChat(uid, space, text)
   }
 
   /** Emoji op een Chat-bericht zetten, als Nino zelf. Alleen aangeroepen na een klik in de app. */

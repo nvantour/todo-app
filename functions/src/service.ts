@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { AppData, Bucket, NewTodo, Project, ReactionRequest, ReactionStatus, Reply, AirtableAction, ReplyChannel, ReplyLogEntry, ReplyRule, ReplyStatus, Suggestion, Todo, ToolLogin } from '../../src/model/types'
 import { normalizeLogin } from '../../src/data/logins'
-import { closing, mergeReply, stepReaction, type ReplyChange } from '../../src/data/replies'
+import { answerOrder, closing, mergeReply, orderPending, type OrderAnswer, stepReaction, type ReplyChange } from '../../src/data/replies'
 import { QUIET_KINDS, buildReplyRule, quietOn } from '../../src/data/replyRules'
 import { addDays, nextOccurrence } from '../../src/lib/dates'
 import { detectProject } from '../../src/lib/detect'
@@ -314,6 +314,21 @@ export class TodoService {
     const r = await this.repo.getReply(uid, id)
     if (!r) throw notFound('Dit antwoord bestaat niet')
     return r
+  }
+
+  /** Opdrachten van Nino ("Opdracht aan Claude") die nog niemand oppakte, oudste eerst. */
+  async listOrders(uid: string): Promise<Reply[]> {
+    const open = (await this.repo.listRepliesWithOrder(uid)).filter((r) => orderPending(r) && (r.status === 'open' || r.status === 'failed'))
+    return open.sort((a, b) => (a.order?.at ?? '').localeCompare(b.order?.at ?? ''))
+  }
+
+  /** Claude antwoordt op een opdracht. Zet alleen voorstellen klaar; zonder openstaande opdracht gebeurt er niets. */
+  async answerOrder(uid: string, id: string, input: OrderAnswer): Promise<Reply> {
+    if (!input.draft && !input.side && !input.action && !input.note) throw badRequest('Geef minstens een draft, side, action of note mee.', 'empty_answer')
+    const next = answerOrder(await this.getReply(uid, id), input, this.stamp())
+    if (!next) throw new HttpError(409, 'no_order', 'Op deze kaart staat geen opdracht open.')
+    await this.repo.saveReply(uid, next)
+    return next
   }
 
   /** Stand van de actie op een kaart bijwerken (alleen de server, tijdens het uitvoeren). De stappen zelf blijven zoals ze zijn. */

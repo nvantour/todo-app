@@ -1,8 +1,10 @@
-import { useState } from 'react'
-import { Check, Sparkle } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { Check, Send, Sparkle } from 'lucide-react'
 import type { AirtableStep, Reply } from '../../model/types'
 import { orderPending } from '../../data/replies'
-import { giveOrder, withdrawOrder } from '../../data/sendReply'
+import { store } from '../../data/store'
+import { dropSide, giveOrder, withdrawOrder } from '../../data/sendReply'
+import { liveCard } from '../../data/replyBatch'
 
 const clock = (iso?: string | null) => (iso ? new Date(iso).toLocaleTimeString('nl-NL', { hour: '2-digit', minute: '2-digit' }) : '')
 
@@ -33,7 +35,7 @@ export function ActionBlock({ reply, editable, busy }: { reply: Reply; editable:
         <div className="reply-action__body">
           <span className="reply-action__title">Opdracht aan Claude</span>
           <span className="reply-action__quote">{order.text}</span>
-          <small>Claude zoekt uit wat er moet gebeuren en zet het voorstel hier neer: in de uurronde, of meteen als je /chats-ophalen typt in Claude.</small>
+          <small>Claude pakt dit zo op, als je laptop aanstaat. Het voorstel komt op deze kaart.</small>
         </div>
         {editable && (
           <button className="linkbtn reply-action__other" disabled={busy} onClick={() => withdrawOrder(reply)}>
@@ -44,10 +46,8 @@ export function ActionBlock({ reply, editable, busy }: { reply: Reply; editable:
     )
   }
 
-  if (!action) {
-    // Claude kon van de opdracht geen actie maken: de uitleg blijft staan.
-    if (!order?.note) return null
-    return (
+  // Wat Claude in woorden terugzei op de opdracht; blijft staan, ook naast een voorstel.
+  const answer = order?.note ? (
       <div className="reply-action is-note" role="status">
         <Sparkle size={16} className="reply-action__mark" aria-hidden="true" />
         <div className="reply-action__body">
@@ -55,10 +55,12 @@ export function ActionBlock({ reply, editable, busy }: { reply: Reply; editable:
           <span>{order.note}</span>
         </div>
       </div>
-    )
-  }
+  ) : null
+  if (!action) return answer
 
   return (
+    <>
+    {answer}
     <div className={`reply-action is-${action.status}`}>
       <Sparkle size={16} className="reply-action__mark" aria-hidden="true" />
       <div className="reply-action__body">
@@ -88,12 +90,71 @@ export function ActionBlock({ reply, editable, busy }: { reply: Reply; editable:
         )}
       </div>
     </div>
+    </>
   )
 }
 
 /**
- * Het veld "Opdracht aan Claude", onder het antwoord. Staat altijd open op kaarten waar Claude iets kan doen
- * (Nino, 2026-12-20: geen linkje, een open veld). Versturen zet de opdracht op de kaart; Claude pakt hem op.
+ * Bericht aan iemand anders ("vraag het aan Yuran"), onder het antwoord. Claude zette het klaar op een opdracht;
+ * Nino kan de tekst aanpassen en het vinkje verstuurt het.
+ */
+export function SideBlock({ reply, editable, busy }: { reply: Reply; editable: boolean; busy: boolean }) {
+  const side = reply.side
+  const [text, setText] = useState(side?.text ?? '')
+  const [seen, setSeen] = useState(side?.text)
+  if (side && side.text !== seen) {
+    setSeen(side.text)
+    setText(side.text)
+  }
+  useEffect(() => {
+    liveCard.side(reply.id, text)
+  }, [reply.id, text])
+  if (!side || orderPending(reply)) return null
+  const open = editable && (side.status === 'proposed' || side.status === 'failed')
+  return (
+    <div className={`reply-action is-side is-${side.status}`}>
+      <Send size={16} className="reply-action__mark" aria-hidden="true" />
+      <div className="reply-action__body">
+        <label className="reply-action__title" htmlFor={`side-${reply.id}`}>
+          Bericht aan {side.to} <small>· Google Chat</small>
+        </label>
+        {open ? (
+          <textarea
+            id={`side-${reply.id}`}
+            className="reply__draft reply-side__text"
+            value={text}
+            disabled={busy}
+            rows={2}
+            onChange={(e) => setText(e.target.value)}
+            onBlur={() => text !== side.text && store.updateReply(reply.id, { side: { ...side, text } })}
+          />
+        ) : (
+          <span className="reply-action__quote">{side.text}</span>
+        )}
+        {side.status === 'sending' && <small role="status">Versturen…</small>}
+        {side.status === 'sent' && (
+          <span className="reply-action__done" role="status">
+            <Check size={14} strokeWidth={2.5} aria-hidden="true" /> Verstuurd <small>· {clock(side.sentAt)}</small>
+          </span>
+        )}
+        {side.status === 'failed' && (
+          <span className="reply-action__error" role="alert">
+            Niet verstuurd: {side.error ?? 'onbekende fout'}
+          </span>
+        )}
+      </div>
+      {open && (
+        <button className="linkbtn reply-action__other" disabled={busy} onClick={() => dropSide(reply)}>
+          Weghalen
+        </button>
+      )}
+    </div>
+  )
+}
+
+/**
+ * Het veld "Opdracht aan Claude", onder het antwoord. Staat altijd open, op elke kaart
+ * (Nino, 2026-12-20: geen linkje, een open veld; 2026-12-30: bij elke reactie). Versturen zet de opdracht op de kaart; Claude pakt hem op.
  */
 export function OrderField({ reply, busy }: { reply: Reply; busy: boolean }) {
   const [text, setText] = useState('')
@@ -102,8 +163,8 @@ export function OrderField({ reply, busy }: { reply: Reply; busy: boolean }) {
     giveOrder(reply, text)
     setText('')
   }
-  const proposal = !!reply.action && reply.action.status !== 'done'
-  const hint = proposal ? 'Iets anders? Zeg het tegen Claude.' : 'Wat moet Claude doen?'
+  const proposal = (!!reply.action && reply.action.status !== 'done') || (!!reply.side && reply.side.status !== 'sent')
+  const hint = proposal ? 'Iets anders? Zeg het tegen Claude.' : 'Bijv. vraag Yuran hoe dit kan, of maak dit korter'
   return (
     <div className="reply-order">
       <label className="reply-order__label" htmlFor={`order-${reply.id}`}>
@@ -128,7 +189,7 @@ export function OrderField({ reply, busy }: { reply: Reply; busy: boolean }) {
         </button>
       </div>
       <small className="reply-order__fine">
-        {proposal ? '' : 'Bijvoorbeeld: zet terug naar Test ideas. '}Claude zet eerst een voorstel op de kaart. Er verandert niets tot jij het aanvinkt.
+        Claude zet een voorstel op de kaart. Er gaat niets weg tot jij het aanvinkt.
       </small>
     </div>
   )

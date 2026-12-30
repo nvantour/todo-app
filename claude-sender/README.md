@@ -26,6 +26,10 @@ Vervangt voor nu het verzendscript op de Mac mini (`reply-sender/`), die niet in
 6. Pakt Claude een onderdeel twee rondes niet op (blijft het `approved`/`queued`), dan laat de wachter het liggen
    en komt er één melding. Zo blijft hij niet eindeloos Claude starten.
 
+7. **Opdrachten** (sinds 2026-12-30): staat er een "Opdracht aan Claude" open (`GET /api/orders`), dan start hij een
+   aparte `claude -p` met `opdracht-ai.md`. Die kan alleen lezen (Google Chat, Airtable) en een voorstel op de kaart
+   zetten (`answer_order`); los van Nino's eigen instellingen, hooguit 4 minuten.
+
 Duur: een ronde met Teams kost ongeveer een minuut (Chrome openen, Teams laden). Slack is sneller.
 Werkt alleen als de laptop aan staat en Chrome open is (voor Teams).
 
@@ -33,6 +37,7 @@ Werkt alleen als de laptop aan staat en Chrome open is (voor Teams).
 
 - `watch.mjs` — de wachter. `--once` = één ronde.
 - `opdracht.md` — de vaste opdracht voor Claude.
+- `opdracht-ai.md` — de vaste opdracht voor "Opdracht aan Claude".
 - `lib.mjs` + `lib.test.mjs` — losse logica (pogingen tellen, meldingen), `node --test`.
 - `notify.mjs` — verstuurt de melding (klikbaar via Hammerspoon, anders gewoon).
 - `run.sh` — wrapper voor launchd (leest `~/.zprofile` voor `TODO_APP_TOKEN` en het pad naar node/claude).

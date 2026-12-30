@@ -282,6 +282,23 @@ function seedReplies(stamp: string): Reply[] {
       group: 'vandaag',
       task: 'CS-mail ID78 versturen',
     },
+    {
+      // Nino vroeg Claude om iemand anders iets te vragen: het bericht staat klaar naast het gewone antwoord.
+      ...base,
+      id: 'r-side',
+      channel: 'gchat',
+      title: 'DM Collega A',
+      who: 'Collega A',
+      url: 'https://chat.google.com/dm/voorbeeldA',
+      target: { space: 'spaces/voorbeeldA' },
+      externalId: 'spaces/voorbeeldA',
+      messages: [{ author: 'Collega A', text: 'Ik kan op het dev board nog steeds geen tickets bewerken, alleen comments plaatsen.', at: '2026-11-26T09:40:00Z', id: 'spaces/voorbeeldA/messages/1' }],
+      draft: 'Hmm, dan weet ik niet zo goed wat er fout gaat. Ik vraag het even na.',
+      reason: 'Collega A kan op het dev board geen tickets bewerken.',
+      group: 'checken',
+      order: { text: 'Vraag Collega B hoe dit kan', at: '2026-11-26T09:45:00Z', answeredAt: '2026-11-26T09:46:00Z' },
+      side: { to: 'Collega B', space: 'spaces/voorbeeldB', text: 'Hey! Collega A kan op het dev board alleen comments plaatsen en geen tickets bewerken. Weet jij hoe dat kan?', status: 'proposed', error: null },
+    },
     // Zo zet de scan op de server een gesprek klaar: zonder concept.
     {
       ...base,

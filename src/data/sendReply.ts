@@ -4,7 +4,7 @@ import type { OutgoingFile } from '../mail/mail'
 import { store } from './store'
 import { ServerError, apiCall, hasServer } from './server'
 import { newId, nowISO } from './logic'
-import { CHANNEL_NAME, actionKey, buildReaction, canRunAction, closing, enqueue, stepReaction } from './replies'
+import { CHANNEL_NAME, actionKey, buildReaction, canRunAction, canSendSide, closing, enqueue, stepReaction } from './replies'
 import { logEntry } from './replyRules'
 
 /**
@@ -205,8 +205,33 @@ export async function runAction(reply: Reply, key: string): Promise<boolean> {
   }
 }
 
-/** "Opdracht aan Claude": Nino typt wat er moet gebeuren; Claude maakt er een voorstel van (uurronde of /chats-ophalen). */
-export const giveOrder = (reply: Reply, text: string) => store.updateReply(reply.id, { order: { text: text.trim(), at: nowISO() } })
+/**
+ * Het vinkje bij een bericht aan iemand anders. De server controleert of de ontvanger echt in dat gesprek zit en
+ * verstuurt dan. Geeft true als het weg is; bij false gaat de rest van de kaart niet door.
+ */
+export async function sendSide(reply: Reply, draft: string): Promise<boolean> {
+  const side = reply.side
+  const text = draft.trim()
+  if (!side || !text || !canSendSide(reply)) return false
+  const put = (patch: Partial<typeof side>) => store.updateReply(reply.id, { side: { ...side, text, error: null, ...patch } })
+  if (hasServer()) {
+    put({ status: 'sending' })
+    try {
+      await apiCall(`/replies/${encodeURIComponent(reply.id)}/side`, { method: 'POST', body: JSON.stringify({ text, space: side.space }) })
+    } catch (e) {
+      put({ status: 'failed', error: e instanceof Error ? e.message : 'Versturen mislukt.' })
+      return false
+    }
+  }
+  put({ status: 'sent', sentAt: nowISO() })
+  return true
+}
+
+/** Het bericht aan iemand anders toch niet: weg van de kaart. */
+export const dropSide = (reply: Reply) => store.updateReply(reply.id, { side: null })
+
+/** "Opdracht aan Claude": Nino typt wat er moet gebeuren; de wachter op de laptop laat Claude er meteen een voorstel van maken (anders de uurronde). */
+export const giveOrder = (reply: Reply, text: string) => store.updateReply(reply.id, { order: { text: text.trim(), at: nowISO() }, orderOpen: true })
 
 /** De opdracht intrekken zolang Claude hem nog niet heeft opgepakt. Een eerder voorstel komt dan weer in beeld. */
-export const withdrawOrder = (reply: Reply) => store.updateReply(reply.id, { order: null })
+export const withdrawOrder = (reply: Reply) => store.updateReply(reply.id, { order: null, orderOpen: false })

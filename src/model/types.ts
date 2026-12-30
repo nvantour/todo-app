@@ -268,6 +268,23 @@ export interface Reply {
   action?: AirtableAction | null
   /** "Opdracht aan Claude": wat Nino in de app typte. Claude maakt er een voorstel (`action`) van. `null` = ingetrokken. */
   order?: ReplyOrder | null
+  /** Zoekveld: staat er een opdracht open? Zo leest de wachter op de laptop alleen de kaarten waar Claude iets mee moet. */
+  orderOpen?: boolean
+  /** Een bericht aan iemand anders dan met wie dit gesprek is ("vraag het aan Yuran"). Alleen het vinkje verstuurt het. `null` = weggehaald. */
+  side?: SideMessage | null
+}
+
+/** Bericht aan een ander, door Claude klaargezet op een opdracht van Nino. Voorlopig alleen Google Chat. */
+export interface SideMessage {
+  /** Naam van de ontvanger zoals in Google Chat, bijv. "Yuran van den Bosch"; bij een groep de naam van de space. */
+  to: string
+  /** `spaces/<id>`: de DM of groep waar het bericht heen gaat. */
+  space: string
+  /** De tekst; Nino kan hem op de kaart aanpassen. */
+  text: string
+  status: 'proposed' | 'sending' | 'sent' | 'failed'
+  error?: string | null
+  sentAt?: string | null
 }
 
 /** Soort mail die de scan stil mag archiveren, als Nino dat per soort aanzet. */
@@ -354,7 +371,7 @@ export interface ReplyOrder {
   at: string
   /** Wanneer Claude hem oppakte (ISO). Ontbreekt = wacht nog op Claude. */
   answeredAt?: string
-  /** Claude kon er geen actie van maken: waarom, en wat dan wel. */
+  /** Antwoord van Claude in woorden: wat hij uitzocht of deed, of waarom het niet kan. */
   note?: string
 }
 

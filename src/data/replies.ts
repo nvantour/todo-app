@@ -1,4 +1,4 @@
-import type { AppData, ReactionRequest, ReactionStatus, Reply, AirtableAction, AirtableStep, ReplyChannel, ReplyGroup, ReplyMessage, ReplyOrder, ReplyReaction, ReplyStatus, ReplyTarget, ReplyTest, ReplyZaak } from '../model/types'
+import type { AppData, ReactionRequest, ReactionStatus, Reply, AirtableAction, AirtableStep, ReplyChannel, ReplyGroup, ReplyMessage, ReplyOrder, ReplyReaction, ReplyStatus, ReplyTarget, ReplyTest, ReplyZaak, SideMessage } from '../model/types'
 
 /** Wat Claude (met concept) of de scan op de server (zonder concept: `draft` leeg) aanlevert voor één gesprek. */
 export interface IncomingReply {
@@ -217,6 +217,7 @@ export function mergeReply(existing: Reply | undefined, input: IncomingReply, st
     // Een nieuwe ronde in het gesprek: de oude actie en opdracht horen bij de vorige vraag.
     delete rest.action
     delete rest.order
+    delete rest.side
     return { change: 'reopened', reply: { ...rest, ...base, ...(input.action ? { action: proposed(input.action) } : {}), projectId: input.projectId ?? existing.projectId, draft: input.draft, draftEdited: false, ...claudeDraftOf(input.draft), status: 'open', error: null, approvedAt: null, updatedAt: stamp } }
   }
   // open of failed
@@ -250,8 +251,41 @@ export const actionKey = (a: Pick<AirtableAction, 'steps'>): string => a.steps.m
 /** Nino gaf een opdracht en Claude heeft er nog niets mee gedaan. */
 export const orderPending = (r: Pick<Reply, 'order'>): boolean => !!r.order && !r.order.answeredAt
 
-/** Kaarten waar Nino een opdracht aan Claude kan geven: Airtable, en gesprekken over tests die Claude in Airtable vond. */
-export const canOrder = (r: Pick<Reply, 'channel' | 'tests' | 'action'>): boolean => r.channel === 'airtable' || !!r.tests?.length || !!r.action
+/** Kan het bericht aan iemand anders verstuurd worden? Alleen een voorstel (of mislukte poging) zonder openstaande opdracht. */
+export const canSendSide = (r: Pick<Reply, 'side' | 'order'>): boolean => !!r.side && (r.side.status === 'proposed' || r.side.status === 'failed') && !orderPending(r)
+
+/** Wat Claude op een opdracht teruggeeft. Minstens één ervan. */
+export interface OrderAnswer {
+  /** Het antwoord op de kaart, herschreven zoals Nino vroeg. */
+  draft?: string
+  /** Bericht aan iemand anders. */
+  side?: Pick<SideMessage, 'to' | 'space' | 'text'>
+  /** Wijziging in Airtable. */
+  action?: Pick<AirtableAction, 'label' | 'steps' | 'letOp'>
+  /** Uitleg of antwoord in woorden. */
+  note?: string
+}
+
+/**
+ * Het antwoord van Claude op de kaart zetten. Raakt alleen aan wat Claude meegeeft; het gesprek zelf blijft zoals het is.
+ * Een herschreven concept vervangt ook tekst die Nino zelf aanpaste: daar vroeg hij om. Een oud voorstel (actie of
+ * bericht) dat nog niet is uitgevoerd vervalt als Claude alleen met uitleg komt, want Nino vroeg om iets anders.
+ * Geeft null als er geen opdracht openstaat: zonder vraag van Nino verandert Claude hier niets.
+ */
+export function answerOrder(reply: Reply, input: OrderAnswer, stamp: string): Reply | null {
+  if (!orderPending(reply) || !reply.order || (reply.status !== 'open' && reply.status !== 'failed')) return null
+  const note = input.note?.trim()
+  const draft = input.draft?.trim()
+  const next: Reply = { ...reply, order: { ...reply.order, answeredAt: stamp, ...(note ? { note } : {}) }, updatedAt: stamp }
+  if (draft) Object.assign(next, { draft, draftEdited: false, claudeDraft: draft })
+  if (input.action) next.action = proposed(input.action)
+  if (input.side) next.side = { ...input.side, status: 'proposed', error: null }
+  if (note && !draft && !input.action && !input.side) {
+    if (reply.action && reply.action.status !== 'done') next.action = null
+    if (reply.side && reply.side.status !== 'sent') next.side = null
+  }
+  return next
+}
 
 /** Kan het vinkje voor de actie aan? Alleen een voorstel (of een mislukte poging) zonder openstaande opdracht. */
 export const canRunAction = (r: Pick<Reply, 'action' | 'order'>): boolean => !!r.action && (r.action.status === 'proposed' || r.action.status === 'failed') && !orderPending(r)

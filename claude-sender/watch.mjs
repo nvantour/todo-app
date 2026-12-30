@@ -8,16 +8,18 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { pending, countAttempts, newFailures, failureText, replyKey, reactionKey, TARGETS } from './lib.mjs'
+import { pending, countAttempts, newFailures, failureText, replyKey, reactionKey, orderKey, orderServers, TARGETS } from './lib.mjs'
 import { notify as sendNotification } from './notify.mjs'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const API = (process.env.TODO_APP_API || 'https://work-apps-48770.web.app/api').replace(/\/$/, '')
-const STATE = path.join(os.homedir(), '.config', 'todo-app', 'claude-sender-state.json')
+const STATE = process.env.CLAUDE_SENDER_STATE || path.join(os.homedir(), '.config', 'todo-app', 'claude-sender-state.json')
 const INTERVAL = Number(process.env.CLAUDE_SENDER_INTERVAL || 15) * 1000
 // Mislukte onderdelen zijn alleen voor een melding; minder vaak kijken scheelt databasekosten.
 const FAILED_EVERY = 5 * 60_000
 const RUN_TIMEOUT = 10 * 60_000
+// Een opdracht houdt de rij niet te lang op: versturen wacht op dezelfde wachter.
+const ORDER_TIMEOUT = 4 * 60_000
 const MODEL = process.env.CLAUDE_SENDER_MODEL || 'sonnet'
 const ONCE = process.argv.includes('--once')
 
@@ -32,6 +34,19 @@ const ALLOWED = [
   'mcp__claude_ai_Slack__slack_read_thread',
   'mcp__claude_ai_Slack__slack_read_channel',
   'mcp__claude-in-chrome',
+]
+
+// Opdrachten: alleen lezen, en het antwoord als voorstel op de kaart zetten. Er zit bewust niets bij dat kan versturen of wijzigen:
+// in de gesprekken staat tekst van anderen, en die mag nooit iets in gang kunnen zetten.
+const ORDER_ALLOWED = [
+  'ToolSearch',
+  'mcp__todo__list_orders',
+  'mcp__todo__answer_order',
+  'mcp__todo__list_reply_rules',
+  'mcp__google-chat__list_spaces',
+  'mcp__google-chat__get_messages',
+  'mcp__google-chat__search_messages',
+  ...['list_bases', 'search_bases', 'list_tables_for_base', 'get_table_schema', 'list_records_for_table', 'search_records', 'list_record_comments'].map((t) => `mcp__airtable__${t}`),
 ]
 
 const log = (...a) => console.log(new Date().toISOString().slice(0, 19).replace('T', ' '), ...a)
@@ -88,18 +103,52 @@ function mcpConfig() {
   return file
 }
 
+/** Het Google-account van de Chat-koppeling (de tools vragen erom); staat als bestandsnaam bij de koppeling, niet in de repo. */
+function chatAccount() {
+  try {
+    const f = fs.readdirSync(path.join(os.homedir(), '.config', 'google-chat-mcp', 'credentials')).find((n) => n.includes('@') && n.endsWith('.json'))
+    return f ? f.slice(0, -5) : ''
+  } catch {
+    return ''
+  }
+}
+
+/**
+ * Opdrachten van Nino oppakken. Afgesloten van zijn eigen instellingen: daar staat Airtable helemaal open, ook voor
+ * wijzigen. Hier gelden alleen ORDER_ALLOWED, zonder ingebouwde tools (bestanden, terminal, web).
+ */
+function runOrders() {
+  const todo = { type: 'http', url: API.replace(/\/api$/, '/mcp'), headersHelper: path.join(os.homedir(), '.config', 'todo-app', 'mcp-headers.sh') }
+  let config = {}
+  try {
+    config = JSON.parse(fs.readFileSync(path.join(os.homedir(), '.claude.json'), 'utf8'))
+  } catch {
+    log('! ~/.claude.json niet gelezen: opdrachten zonder Google Chat en Airtable')
+  }
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'claude-orders-'))
+  const file = path.join(dir, 'mcp.json')
+  fs.writeFileSync(file, JSON.stringify({ mcpServers: orderServers(config, todo) }), { mode: 0o600 })
+  const prompt = fs.readFileSync(path.join(HERE, 'opdracht-ai.md'), 'utf8').replaceAll('{{ACCOUNT}}', chatAccount())
+  const args = ['-p', prompt, '--model', MODEL, '--permission-mode', 'dontAsk', '--setting-sources', 'project', '--strict-mcp-config', '--mcp-config', file, '--tools', 'ToolSearch', '--allowedTools', ...ORDER_ALLOWED]
+  return spawnClaude(args, ORDER_TIMEOUT).finally(() => fs.rmSync(dir, { recursive: true, force: true }))
+}
+
 function runClaude() {
   const prompt = fs.readFileSync(path.join(HERE, 'opdracht.md'), 'utf8')
   const args = ['-p', prompt, '--chrome', '--model', MODEL, '--permission-mode', 'dontAsk', '--mcp-config', mcpConfig(), '--allowedTools', ...ALLOWED]
+  return spawnClaude(args, RUN_TIMEOUT)
+}
+
+function spawnClaude(args, timeout) {
   return new Promise((resolve) => {
     const child = spawn('claude', args, { cwd: HERE, env: process.env, stdio: ['ignore', 'pipe', 'pipe'] })
     let out = ''
     child.stdout.on('data', (d) => (out += d))
     child.stderr.on('data', (d) => (out += d))
     const timer = setTimeout(() => {
-      log('! Claude duurde langer dan 10 minuten, gestopt')
+      log(`! Claude duurde langer dan ${timeout / 60_000} minuten, gestopt`)
       child.kill('SIGTERM')
-    }, RUN_TIMEOUT)
+    }, timeout)
     child.on('close', (code) => {
       clearTimeout(timer)
       resolve({ code, out: out.trim() })
@@ -111,20 +160,26 @@ const labelOf = (x) => (x.reaction ? `${x.title} (${x.reaction.emoji})` : x.titl
 
 let failedAt = 0
 
+/** Opdrachten aan Claude. Een server van vóór deze functie kent /orders nog niet: dan gewoon niets. */
+const orders = () => api('/orders').then((r) => r.orders ?? [], () => [])
+
 async function round(state) {
-  const q = await queue('todo')
+  const q = { ...(await queue('todo')), orders: await orders() }
   const { keys, todo, givenUp } = pending(q, state.attempts)
   for (const k of givenUp.filter((k) => !state.warnedGivenUp.includes(k))) {
     state.warnedGivenUp.push(k)
-    await notify('Werk-OS: blijft hangen', 'Claude kreeg een emoji of antwoord na twee pogingen niet weg. Klik hier voor de tab Antwoorden.', TARGETS.antwoorden)
+    await notify('Werk-OS: blijft hangen', 'Claude kreeg een emoji, antwoord of opdracht na twee pogingen niet weg. Klik hier voor de tab Antwoorden.', TARGETS.antwoorden)
     log(`! opgegeven na ${2} pogingen: ${k}`)
   }
   if (todo.length) {
     log(`${todo.length} onderdeel/onderdelen klaar: ${todo.join(', ')} → claude -p`)
-    const { code, out } = await runClaude()
-    log(`claude klaar (code ${code}):\n${out.split('\n').map((l) => '  | ' + l).join('\n')}`)
+    const runs = [...(todo.some((k) => !k.startsWith('order:')) ? [runClaude] : []), ...(todo.some((k) => k.startsWith('order:')) ? [runOrders] : [])]
+    for (const run of runs) {
+      const { code, out } = await run()
+      log(`claude klaar (code ${code}):\n${out.split('\n').map((l) => '  | ' + l).join('\n')}`)
+    }
     const after = await queue('todo')
-    state.attempts = countAttempts(todo, [...after.replies.map(replyKey), ...after.reactions.map(reactionKey)], state.attempts)
+    state.attempts = countAttempts(todo, [...after.replies.map(replyKey), ...after.reactions.map(reactionKey), ...(await orders()).map(orderKey)], state.attempts)
   } else if (!keys.length) state.attempts = {}
 
   // Meldingen voor wat mislukt is (één keer per onderdeel): elke 5 minuten, en meteen nadat Claude iets probeerde.

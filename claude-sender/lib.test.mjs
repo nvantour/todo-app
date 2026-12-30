@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { pending, countAttempts, newFailures, failureText, luaString, clickNotificationLua, TARGETS, MAX_ATTEMPTS } from './lib.mjs'
+import { pending, countAttempts, orderKey, orderServers, newFailures, failureText, luaString, clickNotificationLua, TARGETS, MAX_ATTEMPTS } from './lib.mjs'
 
 const reply = { id: 'r1' }
 const emoji = { replyId: 'r2', reaction: { id: 'q1' } }
@@ -39,4 +39,15 @@ test('tekst van een melding kan het Hammerspoon-commando niet breken', () => {
   assert.equal(luaString('é'), '"\\195\\169"')
   const lua = clickNotificationLua('T', 'x") os.exit() --', { url: 'https://a.b/', app: 'c.d' })
   assert.match(lua, /^return klikMelding\("\\084", "[\\0-9]+", \{ url = "[\\0-9]+", app = "[\\0-9]+" \}\)$/)
+})
+
+test('een nieuwe opdracht op dezelfde kaart telt opnieuw', () => {
+  const o = { id: 'r1', at: '10:00' }
+  assert.deepEqual(pending({ orders: [o] }, { [orderKey(o)]: MAX_ATTEMPTS }).todo, [])
+  assert.deepEqual(pending({ orders: [{ ...o, at: '11:00' }] }, { [orderKey(o)]: MAX_ATTEMPTS }).todo, ['order:r1@11:00'])
+})
+
+test('een opdracht krijgt alleen de todo-app, Google Chat en Airtable', () => {
+  const s = orderServers({ mcpServers: { 'google-chat': 1, aireport: 2 }, projects: { a: { mcpServers: { airtable: 3, granola: 4 } }, b: {} } }, 0)
+  assert.deepEqual(s, { todo: 0, 'google-chat': 1, airtable: 3 })
 })

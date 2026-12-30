@@ -89,11 +89,19 @@ Sommige vragen zijn geen antwoord maar een wijziging: "kan ID91 terug naar Test 
 - **Wat Nino aanvinkte is wat er gebeurt**: bij het vinkje bewaart de app een vingerafdruk van de stappen (`actionKey`). De server voert alleen uit als het voorstel nog precies zo is; verandert Claude het intussen, dan vervalt het vinkje.
 - **Volgorde**: de actie gaat voor versturen, afhandelen en herinneren. Mislukt de actie, dan gebeurt de rest van die kaart niet (het antwoord "Done, moved it back" gaat dus niet weg).
 - **Statussen van een actie**: `proposed` → `running` → `done` | `failed`. Na `failed` staat het vinkje er weer als "Opnieuw: …". Een uitgevoerde actie blijft op de kaart staan ("Gedaan en nagelezen in Airtable").
-- **Opdracht** (uitwijk): onder het antwoord staat een open veld *Opdracht aan Claude* met de knop *Vraag Claude* (op Airtable-kaarten, kaarten met tests en kaarten met een voorstel; sinds 2026-12-20 altijd open, geen linkje). Wat Nino daar typt staat op de kaart als `order: {text, at}` en wacht op Claude. Zolang een opdracht openstaat kan de actie niet worden aangevinkt.
-- **Claude pakt een opdracht op** in de uurronde of bij `/chats-ophalen` (`list_replies` geeft `openOrder`) en antwoordt op dezelfde kaart met een `action` of met `orderNote` (waarom het hier niet kan). Daarmee krijgt de opdracht `answeredAt`. Intrekken kan tot die tijd.
+- **Opdracht**: onder het antwoord staat een open veld *Opdracht aan Claude* met de knop *Vraag Claude* (sinds 2026-12-30 op **elke** kaart, zie "Opdracht aan Claude op elke kaart"). Wat Nino daar typt staat op de kaart als `order: {text, at}` en wacht op Claude. Zolang een opdracht openstaat kan de actie niet worden aangevinkt.
+- **Claude pakt een opdracht op** via de wachter op de laptop (binnen 15 s gestart), anders in de uurronde of bij `/chats-ophalen`, en antwoordt met `answer_order`. Daarmee krijgt de opdracht `answeredAt`. Intrekken kan tot die tijd.
 - **Wat niet kan**: een record aanmaken of verwijderen, een veld leegmaken, gekoppelde records, meerkeuze, getallen, formules, meer dan 4 stappen. Dat vraagt Nino in Claude zelf.
 - **Servertoken**: `AIRTABLE_API_TOKEN` heeft hiervoor `data.records:read`, `data.records:write` en `schema.bases:read` nodig, naast `data.recordComments:write` voor reacties.
 - **Testmodus**: zonder server doet de app alsof de actie lukt; voorbeeldkaart `r-airtable-actie` in `src/data/seed.ts`.
+
+## Opdracht aan Claude op elke kaart (sinds 2026-12-30)
+
+Nino typt op een kaart wat hij wil; Claude zet een voorstel op diezelfde kaart. Er gaat niets weg zonder vinkje.
+
+- **Wat Claude kan teruggeven** (`answerOrder` in `src/data/replies.ts`, MCP `answer_order`): `draft` (het antwoord herschreven; vervangt ook eigen tekst van Nino), `side` (bericht aan iemand anders), `action` (Airtable) en `note` (antwoord in woorden). Alleen zolang de opdracht openstaat.
+- **Bericht aan iemand anders** (`Reply.side`, `SideBlock` in `Action.tsx`): alleen Google Chat. Eigen tekstvak en eigen vinkje *Versturen aan <naam>*. `POST /api/replies/:id/side` (alleen ID-token) controleert eerst of de ontvanger echt in dat gesprek zit (`sendChatTo` in `google.ts`). Volgorde: actie, bericht aan de ander, dan pas het antwoord; mislukt er een, dan stopt de rest van die kaart. Is alleen dit vinkje aan, dan blijft de kaart open.
+- **Meteen oppakken**: de wachter (`claude-sender/`) vraagt elke 15 s `GET /api/orders` (zoekveld `orderOpen`, dus alleen kaarten met een open opdracht worden gelezen) en start `claude -p` met `opdracht-ai.md`. Die draait afgesloten van Nino's eigen instellingen (`--setting-sources project`, `--strict-mcp-config`, geen ingebouwde tools) en kan alleen lezen (Google Chat, Airtable) en `answer_order` aanroepen. Reden: in gesprekken staat tekst van anderen.
 
 ## Flow met Claude
 
@@ -139,6 +147,8 @@ Een nieuwe ronde van Claude of van de scan (`mergeReply` in `src/data/replies.ts
 | POST | `/api/replies/:id/result` | token | `{status: 'sending'|'sent'|'failed', error?}`; alleen approved→sending→sent/failed |
 | POST | `/api/replies/:id/send` | alleen app (ID-token) | `{text}` → Google Chat versturen |
 | POST | `/api/replies/:id/action` | alleen app (ID-token) | `{key}` = vingerafdruk van het aangevinkte voorstel → voert de actie uit in Airtable; `{done, stepsDone, error?}`. 409 `action_changed` als het voorstel veranderd is, 400 `order_pending` als er een opdracht openstaat |
+| GET | `/api/orders` | token of app | `{orders: [{id, title, at}]}`: opdrachten die nog niemand oppakte |
+| POST | `/api/replies/:id/side` | alleen app (ID-token) | `{text, space}` → bericht aan iemand anders in Google Chat; 409 `wrong_recipient` als de space niet bij de naam hoort |
 | POST | `/api/replies/:id/react` | alleen app (ID-token) | `{messageId, emoji}` → emoji op een Google Chat-bericht |
 | GET | `/api/replies/:id/older?before=<ISO>` | alleen app (ID-token) | Alleen Google Chat: `{messages, more}`, de 20 berichten van vlak vóór `before`; alleen lezen, slaat niets op |
 | GET | `/api/reactions?status=queued&channel=teams,slack` | token of app | emoji-wachtrij voor het script: `{reactions: [{replyId, channel, title, url, target, reaction}]}` |

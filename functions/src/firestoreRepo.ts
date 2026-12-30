@@ -1,6 +1,6 @@
 import { getFirestore, Timestamp, type Firestore } from 'firebase-admin/firestore'
 import type { CalendarRule, Project, ReactionStatus, Reply, ReplyLogEntry, ReplyRule, ReplyStatus, Suggestion, Todo, ToolLogin } from '../../src/model/types'
-import { reactionStatuses, staleReactionStatuses } from '../../src/data/replies'
+import { orderPending, reactionStatuses, staleReactionStatuses } from '../../src/data/replies'
 import type { AuthCode, GoogleConnection, GoogleState, OAuthClient, PushDevice, Repo, ServerState, TokenRecord } from './repo'
 
 /** Firestore weigert `undefined`; dit haalt die eruit. */
@@ -102,6 +102,10 @@ export class FirestoreRepo implements Repo {
     const snap = await this.col(uid, 'replies').where('reactionStatuses', 'array-contains-any', status).get()
     return snap.docs.map((d) => ({ ...(d.data() as Reply), id: d.id }))
   }
+  async listRepliesWithOrder(uid: string) {
+    const snap = await this.col(uid, 'replies').where('orderOpen', '==', true).get()
+    return snap.docs.map((d) => ({ ...(d.data() as Reply), id: d.id }))
+  }
   async repairReactionStatuses(uid: string, replies: Reply[]) {
     const wrong = replies.filter(staleReactionStatuses)
     for (const { id } of wrong) {
@@ -119,7 +123,7 @@ export class FirestoreRepo implements Repo {
     return d.exists ? ({ ...(d.data() as Reply), id: d.id }) : null
   }
   async saveReply(uid: string, reply: Reply) {
-    await this.col(uid, 'replies').doc(reply.id).set(clean({ ...reply, reactionStatuses: reactionStatuses(reply.reactionQueue) }))
+    await this.col(uid, 'replies').doc(reply.id).set(clean({ ...reply, reactionStatuses: reactionStatuses(reply.reactionQueue), orderOpen: orderPending(reply) }))
   }
   async listReplyRules(uid: string) {
     return (await this.col(uid, 'replyRules').get()).docs.map((d) => ({ ...(d.data() as ReplyRule), id: d.id }))

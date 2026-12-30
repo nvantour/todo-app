@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Reply } from '../model/types'
 import { normalizeReply } from './replies'
 
-const h = vi.hoisted(() => ({ calls: [] as string[], replies: [] as Reply[], actionOk: true }))
+const h = vi.hoisted(() => ({ calls: [] as string[], replies: [] as Reply[], actionOk: true, sideOk: true }))
 
 vi.mock('./store', () => ({
   store: { getSnapshot: () => ({ replies: h.replies }), updateReply: (id: string, p: object) => h.calls.push(`update:${id}:${JSON.stringify(p)}`) },
@@ -16,6 +16,10 @@ vi.mock('./sendReply', () => ({
   },
   dismissReply: (r: Reply, note: string) => h.calls.push(`dismiss:${r.id}:${note}`),
   taskFromReply: (r: Reply) => h.calls.push(`task:${r.id}`),
+  sendSide: async (r: Reply, text: string) => {
+    h.calls.push(`side:${r.id}:${text}`)
+    return h.sideOk
+  },
   runAction: async (r: Reply, key: string) => {
     h.calls.push(`action:${r.id}:${key}`)
     return h.actionOk
@@ -31,11 +35,26 @@ beforeEach(() => {
   resetBatchForTests()
   h.calls.length = 0
   h.actionOk = true
+  h.sideOk = true
   h.replies = [card('m1'), card('m2'), card('c1', { channel: 'teams' }), card('t1'), card('gone', { status: 'sent' })]
 })
 afterEach(() => vi.useRealTimers())
 
 describe('vinkjes', () => {
+  it('bericht aan iemand anders gaat eerst; mislukt het, dan gaat het antwoord niet weg', async () => {
+    liveCard.side('m1', 'Weet jij dit?')
+    toggleCheck('m1', 'side')
+    toggleCheck('m1', 'send')
+    await runBatch(['m1'])
+    expect(h.calls).toEqual(['side:m1:Weet jij dit?', 'send:m1:Hoi!:-'])
+    h.calls.length = 0
+    h.sideOk = false
+    toggleCheck('m1', 'side')
+    toggleCheck('m1', 'send')
+    await runBatch(['m1'])
+    expect(h.calls).toEqual(['side:m1:Weet jij dit?'])
+  })
+
   it('versturen en "geen antwoord nodig" sluiten elkaar uit; op je lijst kan erbij', () => {
     toggleCheck('m1', 'send')
     toggleCheck('m1', 'task')
