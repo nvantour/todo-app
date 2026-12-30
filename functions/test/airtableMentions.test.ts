@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { addMentions, withAirtableMentions } from '../src/airtableMentions'
+import { withAirtableMentions } from '../src/airtableMentions'
+import { addMentions } from '../src/mentions'
 
 const thread = [
   { id: 'usrSarp', name: 'Sarp İyicil' },
@@ -15,7 +16,7 @@ const base = [
   { id: 'usrMax1', name: 'max meijer' },
   { id: 'usrMax2', name: 'max jansen' },
 ]
-const tag = (t: string) => addMentions(t, [thread, base])
+const tag = (t: string) => addMentions(t, [thread, base], (id) => `@[${id}]`)
 
 describe('@Naam wordt een echte Airtable-tag', () => {
   it('volledige namen, met accenten, tussenvoegsels en tekst erachter', () => {

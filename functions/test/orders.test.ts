@@ -75,6 +75,15 @@ describe('opdracht aan Claude', () => {
     expect(c.sent).toEqual([])
   })
 
+  it('antwoord in Google Chat: @Naam gaat als echte tag weg, een onbekende naam houdt alles tegen', async () => {
+    expect((await call(c.deps, 'POST', '/replies/r1/send', { text: 'Dank @Collega B!' })).status).toBe(200)
+    expect(c.sent.map((x) => x.body)).toEqual([{ text: 'Dank <users/2>!' }])
+    const res = await call(c.deps, 'POST', '/replies/r1/send', { text: '@Piet Puk kijk' })
+    expect(res.status).toBe(400)
+    expect(JSON.stringify(res.body)).toContain('@Piet Puk')
+    expect(c.sent).toHaveLength(1)
+  })
+
   it('een verstuurd bericht gaat niet nog een keer', async () => {
     await c.repo.saveReply(UID, { ...(await c.now()), order: null, side: { ...side, status: 'sent' } })
     expect((await call(c.deps, 'POST', '/replies/r1/side', { text: 'x', space: SPACE })).status).toBe(409)

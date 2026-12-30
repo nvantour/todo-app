@@ -1,3 +1,4 @@
+import { withChatMentions } from './chatMentions'
 import { HttpError } from './errors'
 import { olderChatMessages, type OlderMessages } from './chatScan'
 import { createGoogleApi, type GoogleApi } from './googleApi'
@@ -185,7 +186,8 @@ export class GoogleService {
   async sendChat(uid: string, space: string, text: string, thread?: string): Promise<void> {
     const conn = await this.connection(uid)
     if (!hasChatSend(conn)) throw new HttpError(409, 'google_chat_send_scope', 'Versturen in Google Chat is nog niet toegestaan. Koppel Google opnieuw in Instellingen.')
-    await (await this.api(uid)).createMessage(space, text, thread)
+    const api = await this.api(uid)
+    await api.createMessage(space, await withChatMentions(api, space, text), thread)
   }
 
   /**
