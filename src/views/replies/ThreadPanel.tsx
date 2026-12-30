@@ -6,9 +6,9 @@ import { Link } from 'react-router-dom'
 import type { Reply, ReplyMessage } from '../../model/types'
 import { canLoadOlder, mergeOlder } from '../../data/chatOlder'
 import { loadOlderChat } from '../../data/sendReply'
-import { CHANNEL_NAME } from '../../data/replies'
+import { CHANNEL_NAME, sentMessage } from '../../data/replies'
 import { isInternal } from '../../lib/sources'
-import { BrandMark, ChatThread } from './ChannelLook'
+import { BrandMark, ChatThread, SentMark } from './ChannelLook'
 import { brandName, olderNote, whereLabel } from './channelText'
 import { LiveMailThread } from './mailLive'
 import { useMailThread } from './mailData'
@@ -38,7 +38,10 @@ export function ThreadPanel({ reply, onClose, onReacted }: { reply: Reply; onClo
   }, [onClose])
 
   // Een chat lees je van onder naar boven: begin bij het laatste bericht. Mail staat met de nieuwste bovenaan.
-  const count = reply.messages.length
+  // Net verstuurd: je eigen antwoord staat er meteen onder, met een vinkje.
+  const sent = sentMessage(reply)
+  const messages = sent ? [...reply.messages, sent] : reply.messages
+  const count = messages.length
   useEffect(() => {
     const el = body.current
     if (el) el.scrollTop = isMail ? 0 : el.scrollHeight
@@ -134,10 +137,11 @@ export function ThreadPanel({ reply, onClose, onReacted }: { reply: Reply; onClo
             <LiveMailThread live={live} all />
           ) : (
             <div className="reply__thread is-mail">
-              {[...reply.messages].reverse().map((m, i) => (
+              {[...messages].reverse().map((m, i) => (
                 <div key={i} className={`reply__msg${m.mine ? ' is-mine' : ''}`}>
                   <div className="reply__meta">
                     <b>{m.mine ? 'Jij' : m.author}</b> {time(m.at)}
+                    {m === sent && <SentMark />}
                   </div>
                   <div className="reply__text">{m.text}</div>
                 </div>
@@ -145,7 +149,7 @@ export function ThreadPanel({ reply, onClose, onReacted }: { reply: Reply; onClo
             </div>
           )
         ) : (
-          <ChatThread reply={reply} messages={[...older, ...reply.messages]} more={null} onReacted={onReacted} readOnlyFirst={older.length} />
+          <ChatThread reply={reply} messages={[...older, ...messages]} sent={sent} more={null} onReacted={onReacted} readOnlyFirst={older.length} />
         )}
         {count === 0 && !live && <p className="reply-panel__older">Bij deze kaart zijn geen berichten opgeslagen.</p>}
       </div>

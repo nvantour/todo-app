@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Reply, ReplyMessage } from '../model/types'
-import { actionKey, answerOrder, canRunAction, canSendSide, mergeAction, orderPending, addMine, answeredByMe, buildReaction, canReact, enqueue, groupOf, mergeMessages, mergeReply, normalizeReply, recentlyClosed, shownReactions, snoozedReplies, stepReaction, visibleReplies, waitingReplies, type IncomingReply } from './replies'
+import { actionKey, answerOrder, canRunAction, canSendSide, mergeAction, orderPending, addMine, answeredByMe, buildReaction, canReact, enqueue, groupOf, mergeMessages, mergeReply, normalizeReply, recentlyClosed, sentMessage, shownReactions, snoozedReplies, stepReaction, visibleReplies, waitingReplies, type IncomingReply } from './replies'
 
 const msg = (over: Partial<ReplyMessage> = {}): ReplyMessage => ({ author: 'Mark', text: 'Staat ID66 al live?', at: '2026-11-23T09:01:00Z', ...over })
 const card = (over: Partial<Reply> = {}): Reply => ({ ...normalizeReply('r1', { channel: 'gchat', target: { space: 'spaces/A' }, messages: [msg({ id: 'spaces/A/messages/m1' })] }), ...over })
@@ -228,5 +228,24 @@ describe('actie in Airtable en opdracht aan Claude', () => {
     expect(note).toMatchObject({ side: null, order: { note: 'Niet gevonden.', answeredAt: '2026-12-30T10:01:00Z' } })
     expect(answerOrder(card({ order, side: { ...side, status: 'sent' } }), { note: 'Ok.' }, 'x')?.side?.status).toBe('sent')
     expect(answerOrder(card({ side }), { note: 'x' }, 'x')).toBeNull()
+  })
+})
+
+describe('verstuurd antwoord in het gesprek', () => {
+  const sent = (over: Partial<Reply> = {}) => card({ status: 'sent', draft: ' Ja, sinds vanochtend. ', approvedAt: '2026-11-23T10:00:00Z', sentAt: '2026-11-23T10:00:04Z', ...over })
+
+  it('staat er pas in als het echt verstuurd is', () => {
+    expect(sentMessage(sent())).toEqual({ author: 'Nino van Tour', text: 'Ja, sinds vanochtend.', at: '2026-11-23T10:00:04Z', mine: true })
+    for (const status of ['open', 'scheduled', 'approved', 'sending', 'failed', 'dismissed'] as const) expect(sentMessage(sent({ status }))).toBeNull()
+  })
+
+  it('komt niet dubbel als een ronde het echte bericht al ophaalde; een ouder bericht van jou telt niet', () => {
+    const mine = (at: string) => sent({ messages: [msg(), msg({ author: 'Nino van Tour', mine: true, text: 'x', at })] })
+    expect(sentMessage(mine('2026-11-23T10:00:03Z'))).toBeNull()
+    expect(sentMessage(mine('2026-11-23T09:30:00Z'))).not.toBeNull()
+  })
+
+  it('een doorgestuurde mail hoort niet als antwoord in het gesprek', () => {
+    expect(sentMessage(sent({ channel: 'mail', compose: { mode: 'fwd' } }))).toBeNull()
   })
 })

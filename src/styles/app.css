@@ -2466,6 +2466,25 @@ button.check.is-small::after {
   white-space: nowrap;
 }
 
+/* Je eigen antwoord dat net vanuit het werk-OS is verstuurd. */
+.cmsg__sent {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ok);
+  white-space: nowrap;
+}
+
+.reply__meta .cmsg__sent {
+  margin-left: 6px;
+}
+
+.cmsg__sent svg {
+  align-self: center;
+}
+
 .cmsg__text {
   font-size: 14.5px;
   line-height: 1.45;

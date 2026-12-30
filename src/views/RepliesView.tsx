@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { ArrowLeft, BellRing, Check, ExternalLink, Inbox, PanelRight, RotateCcw, SlidersHorizontal } from 'lucide-react'
 import type { Reply, ReplyChannel } from '../model/types'
 import { store, useAppData } from '../data/store'
-import { CHANNELS, CHANNEL_NAME, GROUPS, actionKey, canRunAction, canSendSide, groupOf, orderPending, recentlyClosed, snoozedReplies, visibleReplies } from '../data/replies'
+import { CHANNELS, CHANNEL_NAME, GROUPS, actionKey, canRunAction, canSendSide, groupOf, orderPending, recentlyClosed, sentMessage, snoozedReplies, visibleReplies } from '../data/replies'
 import { dismissReply, reopenReply, restoreQuiet } from '../data/sendReply'
 import { proposals } from '../data/replyRules'
 import { DEFAULT_LATER, LATER_CHOICES, hasSend, laterAt, liveCard, pruneChecks, setLater, setWhen, startBatch, toggleCheck, undoBatch, useReplyBatch, type LaterKey, type ReplyAction } from '../data/replyBatch'
@@ -394,6 +394,8 @@ function ReplyCard({ reply, projectName, checks, busy, panelOpen, onPanel, react
           : 'Versturen'
       : `Versturen in ${CHANNEL_NAME[reply.channel]}`
 
+  const sent = sentMessage(reply)
+
   const compose = (
     <div className={`reply__compose${isMail && editable ? ' is-mail' : ''}${isMail ? '' : ` is-chat is-${reply.channel}`}`}>
       {!isMail && !locked && !noAddress && <div className="reply__composelabel">{composeLabel(reply)}</div>}
@@ -457,8 +459,8 @@ function ReplyCard({ reply, projectName, checks, busy, panelOpen, onPanel, react
       <ThreadToggle
         open={panelOpen}
         onToggle={onPanel}
-        count={isMail && live ? live.thread.messages.length : reply.messages.length}
-        last={isMail && live ? liveLast(live.thread.messages) : reply.messages.at(-1)}
+        count={isMail && live ? live.thread.messages.length : reply.messages.length + (sent ? 1 : 0)}
+        last={isMail && live ? liveLast(live.thread.messages) : (sent ?? reply.messages.at(-1))}
         isMail={isMail}
       />
 

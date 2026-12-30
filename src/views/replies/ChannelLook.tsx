@@ -1,4 +1,5 @@
 import { Fragment, type ReactNode } from 'react'
+import { Check } from 'lucide-react'
 import type { Reply, ReplyChannel, ReplyMessage } from '../../model/types'
 import { CHANNEL_NAME } from '../../data/replies'
 import { Reactions } from './Reactions'
@@ -116,6 +117,15 @@ const clock = (iso: string | null) => {
   return sameDay ? hm : `${d.toLocaleDateString('nl-NL', { weekday: 'short', day: 'numeric', month: 'short' })}, ${hm}`
 }
 
+/** Vinkje bij je eigen antwoord dat net vanuit het werk-OS is verstuurd. */
+export function SentMark() {
+  return (
+    <span className="cmsg__sent">
+      <Check size={13} strokeWidth={2.5} aria-hidden="true" /> Verstuurd
+    </span>
+  )
+}
+
 /** De berichten van een chatgesprek in de stijl van de tool (Google Chat, Slack, Teams, Airtable). */
 export function ChatThread({
   reply,
@@ -123,6 +133,7 @@ export function ChatThread({
   more,
   onReacted,
   readOnlyFirst = 0,
+  sent = null,
 }: {
   reply: Reply
   messages: ReplyMessage[]
@@ -130,6 +141,8 @@ export function ChatThread({
   onReacted: (emoji: string) => void
   /** Zoveel berichten vooraan zijn teruggelezen (niet van de kaart): daar zet je geen emoji op. */
   readOnlyFirst?: number
+  /** Het bericht uit `messages` dat net verstuurd is (sentMessage): krijgt een vinkje, nog geen emoji. */
+  sent?: ReplyMessage | null
 }) {
   return (
     <div className={`reply__thread is-chat is-${reply.channel}`} aria-label={`Gesprek in ${CHANNEL_NAME[reply.channel]}`}>
@@ -139,7 +152,7 @@ export function ChatThread({
         const name = m.mine ? 'Jij' : m.author
         // Zelfde afzender direct na elkaar: één blok, zonder naam en avatar (zoals Chat, Slack en Teams doen).
         const prev = messages[i - 1]
-        const grouped = reply.channel !== 'airtable' && !!prev && prev.author === m.author && !!prev.mine === !!m.mine
+        const grouped = reply.channel !== 'airtable' && m !== sent && !!prev && prev.author === m.author && !!prev.mine === !!m.mine
         return (
           <div key={i} className={`cmsg${m.mine ? ' is-mine' : ''}${grouped ? ' is-grouped' : ''}`}>
             {grouped ? <span className="cmsg__gutter" aria-hidden="true" /> : <Avatar name={m.mine ? 'Nino' : m.author} />}
@@ -148,10 +161,11 @@ export function ChatThread({
                 <div className="cmsg__meta">
                   <b>{name}</b>
                   <time dateTime={m.at ?? undefined}>{clock(m.at)}</time>
+                  {m === sent && <SentMark />}
                 </div>
               )}
               <div className="cmsg__text">{withMentions(m.text)}</div>
-              <Reactions reply={reply} message={m} onReacted={onReacted} readOnly={i < readOnlyFirst} />
+              <Reactions reply={reply} message={m} onReacted={onReacted} readOnly={i < readOnlyFirst || m === sent} />
             </div>
           </div>
         )

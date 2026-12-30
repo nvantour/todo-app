@@ -162,6 +162,19 @@ export function answeredByMe(messages: ReplyMessage[], fromApp: ReactionRequest[
   return !!last.reactions?.some((r) => r.mine && !fromApp.some((q) => q.status !== 'failed' && q.emoji === r.emoji && requestMatches(q, last)))
 }
 
+/**
+ * Je verstuurde antwoord als bericht voor in het gesprek, zodat je daar ziet dat het weg is. Alleen bij status `sent`:
+ * die komt pas als het kanaal het bericht heeft aangenomen. Wordt niet opgeslagen; heeft een ronde het echte bericht
+ * al binnengehaald, of is er niets te tonen, dan `null`.
+ */
+export function sentMessage(r: Pick<Reply, 'status' | 'draft' | 'approvedAt' | 'sentAt' | 'messages' | 'compose'>): ReplyMessage | null {
+  if (r.status !== 'sent' || !r.sentAt || !r.draft.trim() || r.compose?.mode === 'fwd') return null
+  // Een minuut speling: de klok van het kanaal loopt niet precies gelijk, en Airtable rondt af op de seconde.
+  const from = Date.parse(r.approvedAt ?? r.sentAt) - 60_000
+  if (r.messages.some((m) => m.mine && m.at && Date.parse(m.at) >= from)) return null
+  return { author: 'Nino van Tour', text: r.draft.trim(), at: r.sentAt, mine: true }
+}
+
 export type ReplyChange = 'created' | 'updated' | 'reopened' | 'closed' | 'skipped'
 
 /** Het concept van Claude apart bewaren (voor de meting); een leeg concept (scan) telt niet. */
