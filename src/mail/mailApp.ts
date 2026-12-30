@@ -530,8 +530,8 @@ function navHTML() {
     ${gmail ? `<div class="navlist">${row('DRAFT', SYSTEM.DRAFT, S.counts.DRAFT)}${row('SENT')}${S.more ? row('ALL') + row('SPAM', SYSTEM.SPAM, S.counts.SPAM) + row('TRASH') : '<button class="quiet" data-a="more">Meer</button>'}</div>
     <div class="navlist">${row(SETTINGS)}</div>` : ''}
     <div><div class="label">Account</div><div class="navlist">
-      <div class="acc"><span class="prov" title="${esc(S.account ?? '')}">${esc(S.account ?? '')}</span>
-        <button class="quiet" data-a="settings">Koppeling in Instellingen</button></div>
+      <div class="acc"><span class="prov" title="${esc(S.account ?? '')}">${esc(S.account ?? '').replace('@', '@<wbr>')}</span>
+        <button class="quiet" data-a="settings">Koppeling beheren</button></div>
     </div></div>
 `;
 }
