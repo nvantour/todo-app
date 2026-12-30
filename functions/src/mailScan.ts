@@ -509,6 +509,8 @@ export function mergeNotices(cards: IncomingReply[]): IncomingReply[] {
 export const FOLLOW_UP_WORKDAYS = 5
 /** Verzonden mail ouder dan dit telt niet meer mee. */
 export const FOLLOW_UP_MAX_DAYS = 21
+/** Een mail aan meer mensen dan dit is een rondmail (livegang-mail, weekmail): daar wacht je niet op antwoord. */
+export const FOLLOW_UP_MAX_PEOPLE = 5
 export const SENT_QUERY = `in:sent newer_than:${FOLLOW_UP_MAX_DAYS}d`
 
 /** Het moment `n` werkdagen vóór `now` (za en zo tellen niet), in ms. */
@@ -536,7 +538,7 @@ function people(m: GmailMessage, me: string): { name: string; email: string }[] 
 }
 
 /**
- * Eerste blik, alleen kopregels: het laatste bericht is van jou, aan een mens, verstuurd tussen
+ * Eerste blik, alleen kopregels: het laatste bericht is van jou, aan 1 tot FOLLOW_UP_MAX_PEOPLE mensen, verstuurd tussen
  * FOLLOW_UP_MAX_DAYS dagen en FOLLOW_UP_WORKDAYS werkdagen geleden. Of het een vraag was, ziet pas `followUpCard`.
  */
 export function followUpCandidate(thread: GmailThread, me: string, now: number): boolean {
@@ -545,17 +547,23 @@ export function followUpCandidate(thread: GmailThread, me: string, now: number):
   const t = at(last)
   if (t > workdaysBefore(now, FOLLOW_UP_WORKDAYS) || t < now - FOLLOW_UP_MAX_DAYS * 86_400_000) return false
   if (AUTO_SUBJECT.test(mailHeader(last, 'Subject').trim())) return false
-  return people(last, me).length > 0
+  const to = people(last, me).length
+  return to > 0 && to <= FOLLOW_UP_MAX_PEOPLE
 }
 
-/** Kaart onder Opvolgen. Alleen als je laatste mail een vraag bevat (een vraagteken in je eigen tekst). Verwacht format=full. */
+/** Staat er een vraag in de tekst? Een vraagteken in een link (`...url?q=...`) telt niet: elke livegang-mail heeft zo'n link. */
+export function hasQuestion(text: string): boolean {
+  return text.replace(/(?:https?:\/\/|www\.)[^\s<>]+/gi, (url) => (/\?[)\]"'.,!]*$/.test(url) ? ' ?' : ' ')).includes('?')
+}
+
+/** Kaart onder Opvolgen. Alleen als je laatste mail een vraag bevat (een vraagteken in je eigen tekst, niet in een link). Verwacht format=full. */
 export function followUpCard(thread: GmailThread, me: string, now: number): IncomingReply | null {
   if (!followUpCandidate(thread, me, now)) return null
   const msgs = liveMessages(thread)
   const last = msgs.at(-1)!
   if (hasCalendarPart(last.payload)) return null
   const mine = stripQuoted(bodyText(last.payload)) || tidy(decodeEntities(last.snippet ?? ''))
-  if (!mine.includes('?')) return null
+  if (!hasQuestion(mine)) return null
   const to = people(last, me).map((p) => p.name)
   const who = to.length > 2 ? `${to.slice(0, 2).join(', ')} +${to.length - 2}` : to.join(', ')
   const subject = cleanSubject(mailHeader(last, 'Subject') || mailHeader(msgs[0], 'Subject'))

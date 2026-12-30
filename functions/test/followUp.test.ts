@@ -29,6 +29,22 @@ describe('opvolgen: jouw vraag zonder antwoord', () => {
     expect(followUpCandidate(mailThread('t', mine('2026-12-11T10:00:00Z', 'Klopt dit?', 'noreply@airtable.com')), ME, NOW)).toBe(false)
   })
 
+  it('een vraagteken in een link is geen vraag (livegang-mail, maandmail)', () => {
+    const live = 'Hi everyone,\n\nThere is a new A/B test live.\n\nYou can find all live tests here <https://www.google.com/url?q=https://airtable.com/app1/shr1&source=gmail&ust=1>.\n\nCheers,'
+    const card = (text: string) => followUpCard(mailThread('t', mine('2026-12-11T10:00:00Z', text)), ME, NOW)
+    expect(card(live)).toBeNull()
+    expect(card('The budget split (https://docs.google.com/spreadsheets/d/1/edit?gid=0#gid=0).')).toBeNull()
+    expect(card(`${live}\n\nCould you check the copy?`)).not.toBeNull()
+    expect(card('Kun je dit nakijken: https://airtable.com/app1/shr1?')).not.toBeNull()
+  })
+
+  it('een rondmail aan meer dan 5 mensen (weekmail) wordt nooit een kaart, ook niet met een vraag', () => {
+    const to = (n: number) => Array.from({ length: n }, (_, i) => `Collega ${i} <c${i}@transavia.com>`).join(', ')
+    const card = (n: number) => followUpCard(mailThread('t', mine('2026-12-11T10:00:00Z', 'Any questions?', to(n))), ME, NOW)
+    expect(card(5)).not.toBeNull()
+    expect(card(6)).toBeNull()
+  })
+
   it('een gesprek dat je zelf beantwoordde komt als opvolgkaart terug; weggezet blijft weg; antwoord maakt er een gewone kaart van', () => {
     const card = followUpCard(mailThread('t1', anna('2026-12-09T10:00:00Z'), mine('2026-12-11T10:00:00Z')), ME, NOW)!
     const first = mergeReply(undefined, { ...card, followUp: undefined, group: undefined, messages: card.messages.slice(0, 1) }, '2026-12-09T11:00:00Z', () => 'r1').reply
