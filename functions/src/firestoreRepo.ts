@@ -125,6 +125,15 @@ export class FirestoreRepo implements Repo {
   async saveReply(uid: string, reply: Reply) {
     await this.col(uid, 'replies').doc(reply.id).set(clean({ ...reply, reactionStatuses: reactionStatuses(reply.reactionQueue), orderOpen: orderPending(reply) }))
   }
+  async updateReplyIf(uid: string, id: string, change: (r: Reply) => Reply | null) {
+    const ref = this.col(uid, 'replies').doc(id)
+    return this.db.runTransaction(async (tx) => {
+      const d = await tx.get(ref)
+      const next = d.exists ? change({ ...(d.data() as Reply), id: d.id }) : null
+      if (next) tx.set(ref, clean({ ...next, reactionStatuses: reactionStatuses(next.reactionQueue), orderOpen: orderPending(next) }))
+      return next
+    })
+  }
   async listReplyRules(uid: string) {
     return (await this.col(uid, 'replyRules').get()).docs.map((d) => ({ ...(d.data() as ReplyRule), id: d.id }))
   }
@@ -133,6 +142,9 @@ export class FirestoreRepo implements Repo {
   }
   async saveLogin(uid: string, login: ToolLogin) {
     await this.col(uid, 'logins').doc(login.id).set(clean(login))
+  }
+  async saveReplyLog(uid: string, entry: ReplyLogEntry) {
+    await this.col(uid, 'replyLog').doc(entry.id).set(clean(entry))
   }
   async listReplyLog(uid: string, sinceISO: string) {
     return (await this.col(uid, 'replyLog').where('at', '>=', sinceISO).get()).docs.map((d) => ({ ...(d.data() as ReplyLogEntry), id: d.id }))

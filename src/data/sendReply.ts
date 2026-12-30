@@ -40,6 +40,7 @@ export async function approveReply(reply: Reply, draft: string, mailExtra: { com
   }
 
   store.updateReply(reply.id, { draft: text, draftEdited: edited, status: 'sending', approvedAt: stamp, error: null })
+  dropPlannedDraft(reply)
   try {
     if (reply.channel === 'mail') await sendMail(reply, text, mailExtra.compose, mailExtra.files)
     else await apiCall(`/replies/${encodeURIComponent(reply.id)}/send`, { method: 'POST', body: JSON.stringify({ text }) })
@@ -51,7 +52,51 @@ export async function approveReply(reply: Reply, draft: string, mailExtra: { com
   }
 }
 
+/**
+ * Inplannen: de server verstuurt op `at` (elke 5 minuten kijkt hij, zie functions/src/scheduledSend.ts), ook als de app
+ * dicht is. Teams en Slack gaan dan naar de wachter op de laptop. Een mail zetten we nu al compleet (handtekening,
+ * bijlagen) als concept in Gmail; de server verstuurt precies dat concept.
+ */
+export async function scheduleReply(reply: Reply, draft: string, at: Date, mailExtra: { compose?: ReplyCompose; files?: OutgoingFile[] } = {}): Promise<void> {
+  const text = draft.trim()
+  const isMail = reply.channel === 'mail'
+  if (!text && !(isMail && mailExtra.compose?.mode === 'fwd')) throw new Error('Het antwoord is leeg.')
+  const stamp = nowISO()
+  const base = { draft: text, draftEdited: reply.draftEdited || text !== reply.draft.trim(), approvedAt: stamp, error: null }
+  const planned = { ...base, status: 'scheduled' as const, sendAt: at.toISOString() }
+  if (!isMail || !hasServer()) return store.updateReply(reply.id, planned)
+  store.updateReply(reply.id, { ...base, status: 'sending' })
+  dropPlannedDraft(reply)
+  try {
+    const { mail, email, message } = await prepareMail(reply, text, mailExtra.compose, mailExtra.files)
+    const { id } = await mail.createDraft(email, message)
+    store.updateReply(reply.id, { ...planned, gmailDraftId: id })
+  } catch (e) {
+    store.updateReply(reply.id, { status: 'failed', error: `Inplannen mislukt: ${e instanceof Error ? e.message : 'onbekende fout'}` })
+  }
+}
+
+/** Het concept van een eerdere planning opruimen in Gmail. Lukt dat niet, dan blijft er alleen een concept staan. */
+function dropPlannedDraft(reply: Reply): void {
+  const id = reply.gmailDraftId
+  if (!id || !hasServer()) return
+  store.updateReply(reply.id, { gmailDraftId: null })
+  void Promise.all([import('../mail/gmail/auth'), import('../mail/mail')])
+    .then(async ([{ checkAccess }, mail]) => {
+      const access = await checkAccess()
+      if (access.ok) await mail.deleteDraft(access.email, id)
+    })
+    .catch(() => undefined)
+}
+
 async function sendMail(reply: Reply, text: string, compose?: ReplyCompose, files: OutgoingFile[] = []) {
+  const { mail, email, thread, message } = await prepareMail(reply, text, compose, files)
+  await mail.send(email, message)
+  await mail.setInInbox(email, thread.id, false).catch(() => undefined)
+}
+
+/** De mail zoals hij de deur uitgaat: tekst, handtekening, citaat, adressen en bijlagen. */
+async function prepareMail(reply: Reply, text: string, compose?: ReplyCompose, files: OutgoingFile[] = []) {
   const threadId = reply.target.threadId
   if (!threadId) throw new Error('Onbekend welke mail-thread dit is.')
   // De mailcode pas laden als hij nodig is (hij is groot).
@@ -70,8 +115,7 @@ async function sendMail(reply: Reply, text: string, compose?: ReplyCompose, file
   // Doorsturen: de bijlagen van het oorspronkelijke bericht gaan mee, net als in de Mail-tab.
   const original = mode === 'fwd' ? await originalFiles(mail, email, thread) : []
   draft.att = [...original, ...files]
-  await mail.send(email, outgoing(draft, thread, sig))
-  await mail.setInInbox(email, thread.id, false).catch(() => undefined)
+  return { mail, email, thread, message: outgoing(draft, thread, sig) }
 }
 
 async function originalFiles(mail: typeof import('../mail/mail'), email: string, t: import('../mail/mail').Thread): Promise<OutgoingFile[]> {
@@ -112,7 +156,10 @@ export function taskFromReply(reply: Reply): void {
 }
 
 /** Negeren: kaart weg. Komt er later een nieuw bericht in dit gesprek, dan zet een nieuwe ronde hem terug. */
-export const dismissReply = (reply: Reply, note = 'door jou afgehandeld') => store.updateReply(reply.id, closing('me', note, nowISO()))
+export function dismissReply(reply: Reply, note = 'door jou afgehandeld'): void {
+  dropPlannedDraft(reply)
+  store.updateReply(reply.id, closing('me', note, nowISO()))
+}
 
 /**
  * Stil gearchiveerd, maar toch van belang: terug in je Gmail-inbox. De kaart blijft dicht (er hoeft geen antwoord op);
@@ -129,8 +176,11 @@ export async function restoreQuiet(reply: Reply): Promise<void> {
   store.updateReply(reply.id, closing('me', 'teruggezet in je inbox', nowISO()))
 }
 
-/** Mislukt of per ongeluk goedgekeurd: terug naar open, zodat Nino opnieuw kan kiezen. */
-export const reopenReply = (reply: Reply) => store.updateReply(reply.id, { status: 'open', error: null, approvedAt: null })
+/** Mislukt, ingepland of per ongeluk goedgekeurd: terug naar open, zodat Nino opnieuw kan kiezen. */
+export function reopenReply(reply: Reply): void {
+  store.updateReply(reply.id, { status: 'open', error: null, approvedAt: null, sendAt: null })
+  dropPlannedDraft(reply)
+}
 
 /**
  * Emoji op een bericht zetten. Alleen deze klik in de app zet het in gang (Claude kan het niet).

@@ -3,6 +3,7 @@ import { runReplyScan } from './replyScan'
 import type { GoogleService } from './google'
 import type { PushService } from './push'
 import type { Repo } from './repo'
+import { sendDue, type DeliverDeps } from './scheduledSend'
 import type { TodoService } from './service'
 
 export interface JobDeps {
@@ -47,3 +48,14 @@ async function forDevices(d: JobDeps, fn: (uid: string) => Promise<unknown>) {
 
 export const morningPushAll = (d: JobDeps) => forDevices(d, (uid) => d.push.morning(uid))
 export const dueNowPushAll = (d: JobDeps) => forDevices(d, (uid) => d.push.dueNow(uid))
+
+/** Ingeplande antwoorden. Ook als de Google-koppeling verlopen is: Airtable en Teams kunnen dan nog wel. */
+export async function sendDueAll(d: JobDeps, airtableToken: DeliverDeps['airtableToken']) {
+  for (const { uid } of await d.repo.listGoogle()) {
+    try {
+      await sendDue({ repo: d.repo, google: d.google, push: d.push, airtableToken, onError: d.onError }, uid)
+    } catch (e) {
+      d.onError?.(e)
+    }
+  }
+}

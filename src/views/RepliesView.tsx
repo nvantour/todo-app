@@ -5,7 +5,8 @@ import { store, useAppData } from '../data/store'
 import { CHANNELS, CHANNEL_NAME, GROUPS, actionKey, canRunAction, canSendSide, groupOf, orderPending, recentlyClosed, snoozedReplies, visibleReplies } from '../data/replies'
 import { dismissReply, reopenReply, restoreQuiet } from '../data/sendReply'
 import { proposals } from '../data/replyRules'
-import { DEFAULT_LATER, LATER_CHOICES, laterAt, liveCard, pruneChecks, setLater, startBatch, toggleCheck, undoBatch, useReplyBatch, type LaterKey, type ReplyAction } from '../data/replyBatch'
+import { DEFAULT_LATER, LATER_CHOICES, hasSend, laterAt, liveCard, pruneChecks, setLater, setWhen, startBatch, toggleCheck, undoBatch, useReplyBatch, type LaterKey, type ReplyAction } from '../data/replyBatch'
+import { localInput, momentLabel, sendChoices, sendMoment, type SendWhen } from '../data/sendTime'
 import { TestChips, ZaakBlock, ZaakTeaser } from './replies/Zaak'
 import { ActionBlock, OrderField, SideBlock } from './replies/Action'
 import { MailOptionsFoot, MailOptionsHead, useMailCompose } from './replies/MailOptions'
@@ -66,7 +67,7 @@ export function RepliesView() {
   // Zaakpagina: /antwoorden/<id>.
   const zaak = zaakId ? data.replies.find((r) => r.id === zaakId) : undefined
   // Het paneel hoort bij een kaart die nu in beeld staat; verdwijnt de kaart, dan gaat het paneel mee dicht.
-  const zaakLive = zaak && (zaak.status === 'open' || zaak.status === 'failed' || zaak.status === 'approved') ? zaak : undefined
+  const zaakLive = zaak && (zaak.status === 'open' || zaak.status === 'failed' || zaak.status === 'approved' || zaak.status === 'scheduled') ? zaak : undefined
   const panelReply = panelId ? (zaakId ? (zaakLive?.id === panelId ? zaakLive : undefined) : shown.find((r) => r.id === panelId && groupOf(r) !== 'zaken')) : undefined
   // Kaart uit beeld (ander filter, afgehandeld, andere pagina)? Dan is het paneel echt dicht en komt het niet vanzelf terug.
   if (panelId && !panelReply) setPanelId(null)
@@ -101,7 +102,7 @@ export function RepliesView() {
               </p>
             </header>
             {zaak.zaak && <ZaakBlock reply={zaak} />}
-            {zaak.status === 'open' || zaak.status === 'failed' || zaak.status === 'approved' ? (
+            {zaak.status === 'open' || zaak.status === 'failed' || zaak.status === 'approved' || zaak.status === 'scheduled' ? (
               <ReplyCard key={`${zaak.id}-${zaak.draft.length}-${zaak.draft.slice(0, 20)}`} {...cardProps(zaak)} />
             ) : (
               <p className="zaak__closed">Deze zaak is afgehandeld{zaak.closedNote ? `: ${zaak.closedNote}` : ''}.</p>
@@ -243,6 +244,9 @@ export function RepliesView() {
 /** Onderin: hoeveel aangevinkt, Verwerk vinkjes, aftellen met Ongedaan maken, en de uitslag. */
 function BatchBar({ batch }: { batch: ReturnType<typeof useReplyBatch> }) {
   const checkedCount = Object.keys(batch.checks).length
+  const sending = hasSend(batch.checks)
+  const sideNow = sending && batch.when !== 'nu' && Object.values(batch.checks).some((a) => a.includes('side'))
+  const moment = sending ? sendMoment(batch.when, batch.custom) : null
   return (
     <>
       {(checkedCount > 0 || batch.pending || batch.done) && (
@@ -250,7 +254,7 @@ function BatchBar({ batch }: { batch: ReturnType<typeof useReplyBatch> }) {
           {batch.pending ? (
             <>
               <span>
-                Wordt over <b>{batch.pending.left} s</b> verwerkt
+                Wordt over <b>{batch.pending.left} s</b> {batch.pending.sendAt ? `ingepland voor ${momentLabel(batch.pending.sendAt)}` : 'verwerkt'}
               </span>
               <button className="btn" onClick={undoBatch}>
                 <RotateCcw size={15} /> Ongedaan maken
@@ -260,10 +264,28 @@ function BatchBar({ batch }: { batch: ReturnType<typeof useReplyBatch> }) {
             <>
               <span>
                 {checkedCount} {checkedCount === 1 ? 'gesprek' : 'gesprekken'} aangevinkt
+                {sideNow && <small className="reply-bar__note">Het bericht aan iemand anders gaat meteen weg.</small>}
               </span>
-              <button className="btn is-primary" onClick={startBatch}>
-                <Check size={15} strokeWidth={2.5} /> Verwerk vinkjes
-              </button>
+              <div className="reply-bar__go">
+                {sending && (
+                  <label className="reply-bar__when">
+                    Versturen
+                    <select value={batch.when} onChange={(e) => setWhen(e.target.value as SendWhen, e.target.value === 'anders' ? localInput(sendMoment('morgen', '') as Date) : '')}>
+                      {sendChoices().map((c) => (
+                        <option key={c.key} value={c.key}>
+                          {c.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+                {sending && batch.when === 'anders' && (
+                  <input type="datetime-local" aria-label="Tijdstip" step={300} min={localInput(new Date())} value={batch.custom} onChange={(e) => setWhen('anders', e.target.value)} />
+                )}
+                <button className="btn is-primary" onClick={startBatch} disabled={moment === undefined} title={moment === undefined ? 'Kies een tijdstip in de toekomst' : undefined}>
+                  <Check size={15} strokeWidth={2.5} /> Verwerk vinkjes
+                </button>
+              </div>
             </>
           ) : (
             <span>{batch.done}</span>
@@ -293,7 +315,7 @@ function ReplyCard({ reply, projectName, checks, busy, panelOpen, onPanel, react
   const [fwdText, setFwdText] = useState('')
   // Het veld "Opdracht aan Claude" staat dicht tot Nino erom vraagt.
   const box = useRef<HTMLTextAreaElement>(null)
-  const locked = reply.status === 'approved' || reply.status === 'sending' || reply.status === 'sent'
+  const locked = reply.status === 'scheduled' || reply.status === 'approved' || reply.status === 'sending' || reply.status === 'sent'
   // Teams en Slack gaan via het verzendscript; dat heeft de link naar het juiste gesprek nodig.
   const noAddress = (reply.channel === 'teams' || reply.channel === 'slack') && !reply.target.url
   const isMail = reply.channel === 'mail'
@@ -477,7 +499,7 @@ function ReplyCard({ reply, projectName, checks, busy, panelOpen, onPanel, react
             <Choice id={reply.id} action="task" on={checks.includes('task')} label={`Op je lijst: ${reply.task?.trim() || `Antwoorden: ${reply.title}`}`} />
             <LaterChoice id={reply.id} on={checks.includes('later')} />
           </fieldset>
-        ) : reply.status === 'approved' ? (
+        ) : reply.status === 'approved' || reply.status === 'scheduled' ? (
           <button className="btn" onClick={() => reopenReply(reply)} title="Nog niet versturen">
             <RotateCcw size={15} /> Terugzetten
           </button>
@@ -552,6 +574,8 @@ function ThreadToggle({ open, onToggle, count, last, isMail }: { open: boolean; 
 
 function Status({ reply }: { reply: Reply }) {
   switch (reply.status) {
+    case 'scheduled':
+      return <span className="reply__status">Wordt verstuurd {time(reply.sendAt ?? null)}</span>
     case 'approved':
       return <span className="reply__status">Claude verstuurt hem zo…</span>
     case 'sending':

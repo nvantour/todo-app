@@ -130,6 +130,8 @@ export interface GoogleApi {
   getMailThread(id: string, format: 'metadata' | 'full'): Promise<GmailThread>
   /** Labels van een mail-thread aanpassen (bijvoorbeeld INBOX eraf = archiveren). */
   modifyMailThread(id: string, add: string[], remove: string[]): Promise<void>
+  /** Een bestaand Gmail-concept versturen. */
+  sendDraft(id: string): Promise<void>
 }
 
 const MAX_PAGES = 10
@@ -243,6 +245,10 @@ export function createGoogleApi(accessToken: string, fetchImpl: Fetch = fetch): 
     },
     modifyMailThread: async (id, add, remove) => {
       await call(`${GMAIL}/threads/${encodeURIComponent(id)}/modify`, { method: 'POST', body: JSON.stringify({ addLabelIds: add, removeLabelIds: remove }) })
+    },
+
+    sendDraft: async (id) => {
+      await call(`${GMAIL}/drafts/send`, { method: 'POST', body: JSON.stringify({ id }) })
     },
   }
 }

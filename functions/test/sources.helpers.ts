@@ -73,6 +73,7 @@ export function fakeGoogle(data: FakeData = {}) {
       if (!t) throw new Error('bestaat niet')
       return structuredClone(t)
     },
+    sendDraft: async () => undefined,
     modifyMailThread: async (id, add, remove) => {
       modified.push({ id, add, remove })
       const t = (data.mail ?? []).find((x) => x.id === id)

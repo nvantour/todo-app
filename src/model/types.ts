@@ -143,7 +143,7 @@ export type ReplyChannel = 'mail' | 'gchat' | 'slack' | 'teams' | 'airtable'
  * open = wacht op Nino · approved = vinkje gezet (Teams/Slack: het verzendscript pakt hem op) ·
  * sending = wordt verstuurd · sent = verstuurd · failed = mislukt (zie error) · dismissed = genegeerd
  */
-export type ReplyStatus = 'open' | 'approved' | 'sending' | 'sent' | 'failed' | 'dismissed'
+export type ReplyStatus = 'open' | 'scheduled' | 'approved' | 'sending' | 'sent' | 'failed' | 'dismissed'
 
 export interface ReplyMessage {
   author: string
@@ -234,6 +234,10 @@ export interface Reply {
   error: string | null
   approvedAt: string | null
   sentAt: string | null
+  /** Ingepland (status 'scheduled'): op dit moment (ISO) verstuurt de server hem. */
+  sendAt?: string | null
+  /** Ingeplande mail: het volledige bericht staat als concept in Gmail; de server verstuurt dat concept. */
+  gmailDraftId?: string | null
   createdAt: string
   updatedAt: string
   /** Emoji die Nino vanuit de app op berichten van dit gesprek zet (nieuwste laatst). */

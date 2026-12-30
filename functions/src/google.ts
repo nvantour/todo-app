@@ -205,6 +205,15 @@ export class GoogleService {
     await this.sendChat(uid, space, text)
   }
 
+  /** Een ingeplande mail versturen: het concept dat de app in Gmail klaarzette. Daarna uit de inbox, zoals bij direct versturen. */
+  async sendMailDraft(uid: string, draftId: string, threadId?: string): Promise<void> {
+    const conn = await this.connection(uid)
+    if (!hasMail(conn)) throw new HttpError(409, 'google_mail_scope', 'Mail is nog niet toegestaan. Koppel Google opnieuw in Instellingen en sta Gmail toe.')
+    const api = await this.api(uid)
+    await api.sendDraft(draftId)
+    if (threadId) await api.modifyMailThread(threadId, [], ['INBOX']).catch(() => undefined)
+  }
+
   /** Emoji op een Chat-bericht zetten, als Nino zelf. Alleen aangeroepen na een klik in de app. */
   async reactChat(uid: string, message: string, emoji: string): Promise<void> {
     const conn = await this.connection(uid)

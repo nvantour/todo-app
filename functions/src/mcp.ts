@@ -198,7 +198,7 @@ export function createMcpServer(service: TodoService, uid: string, schedule?: Sc
       description:
         "List cards on the 'Antwoorden' tab with their status (open, approved, sending, sent, failed, dismissed). Use it to see what is already there before saving new drafts. hasDraft:false means the card came from the server scan and still needs a proposed reply: every open card should have one. Pass details:true to also get the last messages, the target, the reason and the current draft, so you can write a draft for such a card and save it with save_reply_drafts under the same channel and externalId. openOrder is an instruction the user typed for you on that card and that nobody picked up yet: work it out and answer with answer_order. action shows a proposed Airtable change and its status (proposed, running, done, failed): never propose a done action again. Read-only.",
       inputSchema: {
-        status: z.array(z.enum(['open', 'approved', 'sending', 'sent', 'failed', 'dismissed'])).optional(),
+        status: z.array(z.enum(['open', 'scheduled', 'approved', 'sending', 'sent', 'failed', 'dismissed'])).optional(),
         details: z.boolean().optional().describe('Also return messages, target, url, reason and draft per card'),
       },
       annotations: { readOnlyHint: true },

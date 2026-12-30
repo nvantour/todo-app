@@ -220,7 +220,10 @@ export class TodoService {
       const projectId = input.projectId ?? old?.projectId ?? detectClient([input.title, input.who, ...input.messages.map((m) => m.author)], projects)
       const { reply, change } = mergeReply(old, { ...input, projectId }, stamp, () => this.newId())
       counts[change]++
-      if (change !== 'skipped') await this.repo.saveReply(uid, reply)
+      if (change === 'skipped') continue
+      // Ingepland: de verzendronde kan hem net nu versturen. Alleen opslaan als hij nog steeds wacht.
+      if (old?.status === 'scheduled') await this.repo.updateReplyIf(uid, old.id, (cur) => (cur.status === 'scheduled' ? reply : null))
+      else await this.repo.saveReply(uid, reply)
     }
     return counts
   }
@@ -287,9 +290,9 @@ export class TodoService {
     for (const id of ids) {
       const r = await this.repo.getReply(uid, id)
       if (!r) skipped.push({ id, reason: 'bestaat niet' })
-      else if (r.status !== 'open' && r.status !== 'failed') skipped.push({ id, reason: `status is ${r.status}` })
+      else if (r.status !== 'open' && r.status !== 'failed' && r.status !== 'scheduled') skipped.push({ id, reason: `status is ${r.status}` })
       else {
-        await this.repo.saveReply(uid, { ...r, ...closing('answered', note, stamp), updatedAt: stamp })
+        await this.repo.saveReply(uid, { ...r, ...closing('answered', note, stamp), sendAt: null, updatedAt: stamp })
         closed.push(id)
       }
     }

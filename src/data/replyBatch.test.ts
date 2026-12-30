@@ -11,6 +11,9 @@ vi.mock('./sendReply', () => ({
   approveReply: async (r: Reply, text: string, extra: { compose?: { mode: string; to?: string } }) => {
     h.calls.push(`send:${r.id}:${text}:${extra.compose ? `${extra.compose.mode}>${extra.compose.to}` : '-'}`)
   },
+  scheduleReply: async (r: Reply, text: string, at: Date) => {
+    h.calls.push(`plan:${r.id}:${text}:${at.toISOString()}`)
+  },
   archiveMail: async (r: Reply) => {
     h.calls.push(`archive:${r.id}`)
   },
@@ -82,6 +85,17 @@ describe('vinkjes', () => {
     expect(h.calls).toContain('task:t1')
     expect(h.calls).toContain('dismiss:t1:taak gemaakt')
     expect(h.calls.some((c) => c.includes(':gone'))).toBe(false)
+  })
+
+  it('ingepland: alleen de antwoorden wachten, de rest gebeurt meteen', async () => {
+    toggleCheck('m1', 'send')
+    toggleCheck('c1', 'send')
+    toggleCheck('m2', 'dismiss')
+    await runBatch(['m1', 'c1', 'm2'], new Date('2026-12-31T07:00:00Z'))
+    expect(h.calls).toContain('plan:m1:Hoi!:2026-12-31T07:00:00.000Z')
+    expect(h.calls).toContain('plan:c1:Hoi!:2026-12-31T07:00:00.000Z')
+    expect(h.calls).toContain('archive:m2')
+    expect(h.calls.some((c) => c.startsWith('send:'))).toBe(false)
   })
 
   it('6 seconden om terug te draaien: ongedaan maken doet niets en laat de vinkjes staan', async () => {

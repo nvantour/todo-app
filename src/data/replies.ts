@@ -30,7 +30,7 @@ export interface IncomingReply {
 
 /** Groepen op de tab, in volgorde, met de uitleg eronder. */
 /** 'zaken' kiest Claude niet zelf: een kaart met een zaak staat daar vanzelf. */
-export type GroupKey = ReplyGroup | 'zaken'
+export type GroupKey = ReplyGroup | 'zaken' | 'ingepland'
 
 export const GROUPS: { key: GroupKey; title: string; hint: string }[] = [
   { key: 'vandaag', title: 'Vandaag', hint: 'Vervalt vandaag, of doet schade als het blijft liggen.' },
@@ -39,12 +39,14 @@ export const GROUPS: { key: GroupKey; title: string; hint: string }[] = [
   { key: 'opvolgen', title: 'Opvolgen', hint: 'Jij vroeg iets en er kwam nog geen antwoord.' },
   { key: 'lijst', title: 'Naar je lijst', hint: 'Later lezen of doen.' },
   { key: 'archiveren', title: 'Archiveren', hint: 'Hoeft volgens Claude geen antwoord.' },
+  { key: 'ingepland', title: 'Ingepland', hint: 'Wordt op het gekozen moment verstuurd. Toch niet? Zet hem terug.' },
 ]
 
 const CLAUDE_GROUPS: ReplyGroup[] = ['vandaag', 'checken', 'opvolgen', 'lijst', 'archiveren']
 
 /** Waar een kaart staat. Een zaak staat onder Zaken; een herinnering die afging, en een opvolgkaart, onder Opvolgen. */
-export function groupOf(r: Pick<Reply, 'group' | 'zaak' | 'snoozeUntil' | 'followUp'>): GroupKey {
+export function groupOf(r: Pick<Reply, 'group' | 'zaak' | 'snoozeUntil' | 'followUp'> & Partial<Pick<Reply, 'status'>>): GroupKey {
+  if (r.status === 'scheduled') return 'ingepland'
   if (r.zaak) return 'zaken'
   if (r.snoozeUntil || r.followUp) return 'opvolgen'
   return r.group && CLAUDE_GROUPS.includes(r.group) ? r.group : 'checken'
@@ -85,7 +87,7 @@ export const CHANNELS: ReplyChannel[] = ['mail', 'gchat', 'teams', 'slack', 'air
 /** Kanalen die de app (of de server) zelf verstuurt; de rest gaat via de wachter op de laptop (claude-sender/). */
 export const SENT_BY_APP: ReplyChannel[] = ['mail', 'gchat', 'airtable']
 
-const STATUSES: ReplyStatus[] = ['open', 'approved', 'sending', 'sent', 'failed', 'dismissed']
+const STATUSES: ReplyStatus[] = ['open', 'scheduled', 'approved', 'sending', 'sent', 'failed', 'dismissed']
 
 type Raw = Record<string, unknown>
 
@@ -193,9 +195,16 @@ export function mergeReply(existing: Reply | undefined, input: IncomingReply, st
     }
   }
   if (existing.status === 'approved' || existing.status === 'sending') return { reply: existing, change: 'skipped' }
+  // Ingepland: jij reageerde zelf al → kaart dicht (hieronder). Schreef de ander intussen iets nieuws, dan gaat het oude
+  // antwoord niet vanzelf weg: eerst laten zien. Anders blijft alles staan zoals Nino het inplande.
+  if (existing.status === 'scheduled' && !answered) {
+    const since = existing.approvedAt ?? existing.updatedAt
+    if (!input.messages.some((m) => !m.mine && m.at && Date.parse(m.at) > Date.parse(since))) return { reply: existing, change: 'skipped' }
+    return { change: 'updated', reply: { ...existing, ...base, status: 'failed', error: 'Er kwam een nieuw bericht binnen, dus je geplande antwoord is niet verstuurd. Lees het na en verstuur opnieuw.', sendAt: null, updatedAt: stamp } }
+  }
   if (answered) {
-    if (existing.status === 'open' || existing.status === 'failed')
-      return { change: 'closed', reply: { ...existing, ...base, projectId: input.projectId ?? existing.projectId, ...closing('answered', 'je reageerde in het gesprek', stamp), updatedAt: stamp } }
+    if (existing.status === 'open' || existing.status === 'failed' || existing.status === 'scheduled')
+      return { change: 'closed', reply: { ...existing, ...base, sendAt: null, projectId: input.projectId ?? existing.projectId, ...closing('answered', 'je reageerde in het gesprek', stamp), updatedAt: stamp } }
     return { reply: existing, change: 'skipped' }
   }
   if (existing.status === 'sent' || existing.status === 'dismissed') {

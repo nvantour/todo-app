@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import type { Project } from '../../src/model/types'
+import { deliver } from './scheduledSend'
 import { authenticate, type AuthDeps, type AuthResult } from './auth'
 import { buildBrief } from './brief'
 import { runCapture, type AiCapture } from './capture'
@@ -8,7 +9,7 @@ import { loginSchema, airtableResolveSchema, captureSchema, deviceSchema, newTod
 import type { ReactionStatus, ReplyChannel, ReplyStatus } from '../../src/model/types'
 import { detectClient, parseFilter, type TodoService } from './service'
 import { generateToken, hashToken } from './tokens'
-import { postAirtableComment, resolveAirtable, runAirtableAction } from './airtable'
+import { resolveAirtable, runAirtableAction } from './airtable'
 import { actionKey, canSendSide, orderPending } from '../../src/data/replies'
 import { runCalendarScan, type PrepJudge } from './calendarScan'
 import { runReplyScan } from './replyScan'
@@ -392,20 +393,8 @@ async function replies(req: ApiRequest, method: string, path: string, auth: Auth
     if (auth.via !== 'idToken') throw new HttpError(403, 'forbidden', 'Versturen kan alleen vanuit de app zelf, met het vinkje.')
     const { text } = parseBody(replySendSchema, req.body)
     const reply = await service.getReply(auth.uid, decodeURIComponent(send[1]))
-    if (reply.channel === 'gchat') {
-      const g = need(deps.google, 'Koppelen met Google is nog niet ingesteld op de server.')
-      if (!reply.target.space) throw badRequest('Onbekend in welke space dit gesprek staat.', 'no_target')
-      await g.sendChat(auth.uid, reply.target.space, text, reply.target.thread)
-      return json(200, { sent: true })
-    }
-    if (reply.channel === 'airtable') {
-      const token = need(deps.airtableToken?.(), 'Airtable is nog niet ingesteld op de server (AIRTABLE_API_TOKEN).')
-      const { baseId, tableId, recordId, parentCommentId } = reply.target
-      if (!baseId || !tableId || !recordId) throw badRequest('Onbekend op welk Airtable-record deze reactie hoort.', 'no_target')
-      await postAirtableComment(token, { baseId, tableId, recordId, parentCommentId }, text, deps.fetch)
-      return json(200, { sent: true })
-    }
-    throw badRequest('Dit kanaal verstuurt niet via de server.', 'wrong_channel')
+    await deliver(deps, auth.uid, reply, text)
+    return json(200, { sent: true })
   }
   throw new HttpError(405, 'method_not_allowed', 'Deze methode kan hier niet.')
 }

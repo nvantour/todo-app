@@ -116,11 +116,14 @@ export interface Repo {
   repairReactionStatuses(uid: string, replies: Reply[]): Promise<number>
   getReply(uid: string, id: string): Promise<Reply | null>
   saveReply(uid: string, reply: Reply): Promise<void>
+  /** Lezen en opslaan in één stap. Geeft `change` null, dan verandert er niets en is het antwoord null. */
+  updateReplyIf(uid: string, id: string, change: (r: Reply) => Reply | null): Promise<Reply | null>
   /** Regels en stijl: regels, lessen en stil archiveren. */
   listReplyRules(uid: string): Promise<ReplyRule[]>
   saveReplyRule(uid: string, rule: ReplyRule): Promise<void>
-  /** Verstuurde antwoorden vanaf `sinceISO` (de app schrijft ze; de server leest alleen). */
+  /** Verstuurde antwoorden vanaf `sinceISO` (de app schrijft ze; de server alleen bij ingeplande antwoorden). */
   listReplyLog(uid: string, sinceISO: string): Promise<ReplyLogEntry[]>
+  saveReplyLog(uid: string, entry: ReplyLogEntry): Promise<void>
 
   /** Inlogs die Claude nodig heeft (balk bovenin de app). */
   saveLogin(uid: string, login: ToolLogin): Promise<void>
@@ -248,11 +251,20 @@ export class MemoryRepo implements Repo {
   async saveReply(uid: string, reply: Reply) {
     this.upsert(this.list(this.replies, uid), { ...reply, reactionStatuses: reactionStatuses(reply.reactionQueue), orderOpen: orderPending(reply) })
   }
+  async updateReplyIf(uid: string, id: string, change: (r: Reply) => Reply | null) {
+    const cur = await this.getReply(uid, id)
+    const next = cur && change(cur)
+    if (next) await this.saveReply(uid, next)
+    return next
+  }
   async listReplyRules(uid: string) {
     return structuredClone(this.list(this.replyRules, uid))
   }
   async saveReplyRule(uid: string, rule: ReplyRule) {
     this.upsert(this.list(this.replyRules, uid), rule)
+  }
+  async saveReplyLog(uid: string, entry: ReplyLogEntry) {
+    this.upsert(this.list(this.replyLog, uid), entry)
   }
   async listReplyLog(uid: string, sinceISO: string) {
     return structuredClone(this.list(this.replyLog, uid).filter((e) => e.at >= sinceISO))

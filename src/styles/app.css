@@ -3334,6 +3334,38 @@ body.is-talk-dragging * {
   font-size: 13.5px;
 }
 
+.reply-bar__go,
+.reply-bar__when {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.reply-bar__go {
+  justify-content: flex-end;
+}
+
+.reply-bar__when {
+  color: var(--ink-2);
+}
+
+.reply-bar__note {
+  display: block;
+  color: var(--ink-2);
+}
+
+.reply-bar__when select,
+.reply-bar__go input {
+  min-height: 34px;
+  padding: 0 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+}
+
 .reply-bar.is-pending {
   border-color: var(--accent);
 }
@@ -3346,6 +3378,13 @@ body.is-talk-dragging * {
   /* .main heeft onderaan 150px ruimte voor de tabbalk; sticky telt die mee. Zo staat de balk net boven de tabbalk. */
   .reply-bar {
     bottom: -76px;
+    flex-wrap: wrap;
+  }
+
+  /* Met een tijdkeuze erbij: het aantal boven, de bediening op een eigen regel. */
+  .reply-bar__go:has(.reply-bar__when) {
+    flex: 1 1 100%;
+    justify-content: space-between;
   }
 
   /* De inspreekknop zit dan in de weg: weg zolang de balk er staat. */

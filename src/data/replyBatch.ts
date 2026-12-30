@@ -5,7 +5,8 @@ import { useSyncExternalStore } from 'react'
 import type { ReplyCompose } from '../model/types'
 import type { OutgoingFile } from '../mail/mail'
 import { store } from './store'
-import { approveReply, archiveMail, dismissReply, runAction, sendSide, taskFromReply } from './sendReply'
+import { approveReply, archiveMail, dismissReply, runAction, scheduleReply, sendSide, taskFromReply } from './sendReply'
+import { momentLabel, sendMoment, type SendWhen } from './sendTime'
 
 /** send = versturen (mail ook doorsturen), dismiss = geen antwoord nodig (mail: archiveren), task = op je lijst, later = herinner me, action = de wijziging in Airtable die Claude voorstelde, side = het bericht aan iemand anders. */
 export type ReplyAction = 'send' | 'dismiss' | 'task' | 'later' | 'action' | 'side'
@@ -51,7 +52,10 @@ interface BatchState {
   /** Bij een actie: de vingerafdruk (actionKey) van wat Nino aanvinkte. Alleen precies die actie wordt uitgevoerd. */
   actionKeys: Record<string, string>
   /** Aftellen loopt: over hoeveel seconden het gebeurt. */
-  pending: { left: number; ids: string[] } | null
+  pending: { left: number; ids: string[]; sendAt: Date | null } | null
+  /** Wanneer de antwoorden weggaan; `custom` is de waarde van het datum-tijdveld. Na elke ronde weer 'nu'. */
+  when: SendWhen
+  custom: string
   /** Korte uitslag van de laatste keer. */
   done: string | null
 }
@@ -69,7 +73,7 @@ function loadChecks<T = BatchState['checks']>(key = KEY): T {
 }
 
 const stored = typeof localStorage !== 'undefined'
-let state: BatchState = { checks: stored ? loadChecks() : {}, later: {}, actionKeys: stored ? loadChecks<Record<string, string>>(ACTION_KEY) : {}, pending: null, done: null }
+let state: BatchState = { checks: stored ? loadChecks() : {}, later: {}, actionKeys: stored ? loadChecks<Record<string, string>>(ACTION_KEY) : {}, pending: null, when: 'nu', custom: '', done: null }
 const listeners = new Set<() => void>()
 let timer: ReturnType<typeof setInterval> | null = null
 
@@ -149,17 +153,24 @@ export function pruneChecks(openIds: Set<string>): void {
   set({ checks, actionKeys })
 }
 
+/** Staat er een antwoord aangevinkt? Alleen dan doet het tijdstip ertoe. */
+export const hasSend = (checks: BatchState['checks']) => Object.values(checks).some((a) => a.includes('send'))
+
+export const setWhen = (when: SendWhen, custom = state.custom) => set({ when, custom })
+
 export function startBatch(): void {
   const ids = Object.keys(state.checks)
   if (!ids.length || state.pending) return
+  const sendAt = hasSend(state.checks) ? sendMoment(state.when, state.custom) : null
+  if (sendAt === undefined) return
   startedAt = Date.now()
-  set({ pending: { left: UNDO_SECONDS, ids }, done: null })
+  set({ pending: { left: UNDO_SECONDS, ids, sendAt }, done: null })
   timer = setInterval(() => {
     const p = state.pending
     if (!p) return stopTimer()
     if (p.left > 1) return set({ pending: { ...p, left: p.left - 1 } })
     stopTimer()
-    void runBatch(p.ids)
+    void runBatch(p.ids, p.sendAt)
   }, 1000)
 }
 
@@ -181,11 +192,11 @@ function stopTimer() {
 /**
  * Uitvoeren wat aangevinkt is, kaart voor kaart. Mislukt versturen, dan staat de kaart rood met de reden.
  * Een actie in Airtable gaat altijd eerst: lukt die niet, dan gaat de rest van die kaart (versturen, afhandelen,
- * herinneren) niet door. Anders zegt het antwoord "gedaan" terwijl er niets veranderd is.
+ * herinneren) niet door. Met `sendAt` worden alleen de antwoorden ingepland; al het andere gebeurt meteen. Anders zegt het antwoord "gedaan" terwijl er niets veranderd is.
  */
-export async function runBatch(ids: string[]): Promise<void> {
+export async function runBatch(ids: string[], sendAt: Date | null = null): Promise<void> {
   const replies = store.getSnapshot().replies
-  const count = { action: 0, side: 0, sent: 0, fwd: 0, queued: 0, task: 0, archived: 0, dismissed: 0, later: 0 }
+  const count = { planned: 0, action: 0, side: 0, sent: 0, fwd: 0, queued: 0, task: 0, archived: 0, dismissed: 0, later: 0 }
   const checks = { ...state.checks }
   const actionKeys = { ...state.actionKeys }
   const jobs: Promise<void>[] = []
@@ -208,13 +219,14 @@ export async function runBatch(ids: string[]): Promise<void> {
       const compose = r.channel === 'mail' ? (live.compose.get(id) ?? r.compose) : undefined
       const text = live.drafts.get(id) ?? r.draft
       const files = live.files.get(id)
-      if (compose?.mode === 'fwd') count.fwd++
+      if (sendAt) count.planned++
+      else if (compose?.mode === 'fwd') count.fwd++
       else if (r.channel === 'teams' || r.channel === 'slack') count.queued++
       else count.sent++
       live.files.delete(id)
       rest = () => {
         if (compose) store.updateReply(id, { compose })
-        return approveReply(r, text, { compose, files }).catch(() => undefined)
+        return (sendAt ? scheduleReply(r, text, sendAt, { compose, files }) : approveReply(r, text, { compose, files })).catch(() => undefined)
       }
     } else if (actions.includes('dismiss')) {
       if (r.channel === 'mail') {
@@ -259,16 +271,17 @@ export async function runBatch(ids: string[]): Promise<void> {
       if (job) jobs.push(job)
     }
   }
-  set({ checks, actionKeys, pending: null, done: summary(count) })
+  set({ checks, actionKeys, pending: null, when: 'nu', custom: '', done: summary(count, sendAt) })
   await Promise.all(jobs)
   if (actionFailed) set({ done: `Let op: ${actionFailed === 1 ? 'een actie in Airtable is' : `${actionFailed} acties in Airtable zijn`} niet gelukt. Op die kaart is verder niets verstuurd of afgehandeld; de reden staat erbij.` })
   else if (sideFailed) set({ done: 'Let op: het bericht aan iemand anders is niet verstuurd. Op die kaart is verder niets verstuurd of afgehandeld; de reden staat erbij.' })
 }
 
-function summary(c: { action: number; side: number; sent: number; fwd: number; queued: number; task: number; archived: number; dismissed: number; later: number }): string {
+function summary(c: { planned: number; action: number; side: number; sent: number; fwd: number; queued: number; task: number; archived: number; dismissed: number; later: number }, sendAt: Date | null): string {
   const parts: string[] = []
   if (c.action) parts.push(`${c.action} ${c.action === 1 ? 'actie' : 'acties'} in Airtable`)
   if (c.side) parts.push(`${c.side} ${c.side === 1 ? 'bericht' : 'berichten'} aan iemand anders`)
+  if (c.planned && sendAt) parts.push(`${c.planned} ingepland voor ${momentLabel(sendAt)}`)
   if (c.sent) parts.push(`${c.sent} verstuurd`)
   if (c.queued) parts.push(`${c.queued} gaat via je laptop de deur uit`)
   if (c.fwd) parts.push(`${c.fwd} doorgestuurd`)
@@ -286,6 +299,6 @@ export function resetBatchForTests(): void {
   live.compose.clear()
   live.sides.clear()
   live.files.clear()
-  set({ checks: {}, later: {}, actionKeys: {}, pending: null, done: null })
+  set({ checks: {}, later: {}, actionKeys: {}, pending: null, when: 'nu', custom: '', done: null })
 }
 

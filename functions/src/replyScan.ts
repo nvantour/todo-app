@@ -151,7 +151,7 @@ export function sameConversation(card: IncomingReply, r: Reply): boolean {
   }
 }
 
-const RANK: Record<Reply['status'], number> = { open: 0, failed: 1, approved: 2, sending: 3, sent: 4, dismissed: 5 }
+const RANK: Record<Reply['status'], number> = { open: 0, failed: 1, scheduled: 2, approved: 3, sending: 4, sent: 5, dismissed: 6 }
 
 /**
  * Laat een vondst aansluiten op de kaart die er al is: zelfde naam, en wat Claude er eerder aan heeft
@@ -196,8 +196,9 @@ async function closeAnswered(
   let closed = 0
   let rechecked = 0
   for (const r of ctx.before) {
-    if (r.status !== 'open' || ctx.touched.has(`${r.channel}|${r.externalId}`)) continue
-    if (r.followUp && !r.snoozeUntil) {
+    // Ook ingeplande kaarten: antwoordde je zelf al, dan hoeft het geplande antwoord niet meer weg.
+    if ((r.status !== 'open' && r.status !== 'scheduled') || ctx.touched.has(`${r.channel}|${r.externalId}`)) continue
+    if (r.followUp && !r.snoozeUntil && r.status === 'open') {
       // Herinneringen aan eigen mails horen niet op Antwoorden (Nino, 2026-12-30): oude kaarten gaan dicht.
       await repo.saveReply(uid, { ...r, ...closing('me', 'herinneringen staan niet meer op Antwoorden', ctx.stamp), updatedAt: ctx.stamp })
       closed++
@@ -218,10 +219,11 @@ async function closeAnswered(
         }
       }
       answered = !!thread && mailAnswered(thread, ctx.meEmail, lastOtherAt(r))
-      if (!answered && thread && readThisRound && !r.draft) answered = !pendingMessage(liveMessages(thread), ctx.meEmail, ctx.mail.cutoff)
+      if (!answered && thread && readThisRound && !r.draft && r.status === 'open') answered = !pendingMessage(liveMessages(thread), ctx.meEmail, ctx.mail.cutoff)
     }
     if (!answered) continue
-    await repo.saveReply(uid, { ...r, ...closing('answered', r.channel === 'mail' ? 'je antwoordde in de mail' : 'je reageerde in Google Chat', ctx.stamp), updatedAt: ctx.stamp })
+    // Een ingeplande kaart kan tijdens deze ronde verstuurd zijn: alleen sluiten als de status nog dezelfde is.
+    await repo.updateReplyIf(uid, r.id, (cur) => cur.status !== r.status ? null : { ...r, ...closing('answered', r.channel === 'mail' ? 'je antwoordde in de mail' : 'je reageerde in Google Chat', ctx.stamp), sendAt: null, updatedAt: ctx.stamp })
     closed++
   }
   return closed

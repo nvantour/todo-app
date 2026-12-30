@@ -14,7 +14,7 @@ import { createMcpServer } from './mcp'
 import { createHaikuPrepJudge, type PrepJudge } from './calendarScan'
 import { fcmSender } from './fcm'
 import { GoogleService } from './google'
-import { calendarScanAll, chatScanAll, dueNowPushAll, morningPushAll, type JobDeps } from './jobs'
+import { calendarScanAll, chatScanAll, dueNowPushAll, morningPushAll, sendDueAll, type JobDeps } from './jobs'
 import { PushService } from './push'
 import { scheduleTodo } from './schedule'
 import { handleOAuth, wwwAuthenticate } from './oauth'
@@ -223,4 +223,10 @@ export const morningPush = onSchedule(
 export const dueTimePush = onSchedule(
   { schedule: '*/5 6-21 * * *', timeZone: 'Europe/Amsterdam', region: REGION, memory: '256MiB', timeoutSeconds: 60, retryCount: 0 },
   async () => void (await dueNowPushAll(jobDeps())),
+)
+
+/** Elke 5 minuten, dag en nacht: antwoorden versturen die Nino voor dit moment inplande. Eén tegelijk. */
+export const scheduledReplies = onSchedule(
+  { schedule: '*/5 * * * *', timeZone: 'Europe/Amsterdam', region: REGION, secrets: [...SCAN_SECRETS, AIRTABLE_API_TOKEN], memory: '256MiB', timeoutSeconds: 120, retryCount: 0, maxInstances: 1 },
+  async () => void (await sendDueAll(jobDeps(), () => AIRTABLE_API_TOKEN.value() || undefined)),
 )

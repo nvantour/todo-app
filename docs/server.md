@@ -8,7 +8,7 @@ De serverkant bestaat uit drie kleine functies in Firebase (regio `europe-west1`
 | `mcp` | De koppeling met Claude (Claude Code, Claude-app). | `/mcp` |
 | `oauth` | Het "inloggen" van de Claude-app bij het koppelen. | `/oauth/...` en `/.well-known/...` |
 
-Daarnaast zijn er vier geplande functies (Cloud Scheduler, tijd van Nederland):
+Daarnaast zijn er vijf geplande functies (Cloud Scheduler, tijd van Nederland):
 
 | Functie | Wanneer | Waarvoor |
 |---|---|---|
@@ -16,6 +16,7 @@ Daarnaast zijn er vier geplande functies (Cloud Scheduler, tijd van Nederland):
 | `chatScan` | werkdagen elk uur, 08:00 t/m 18:00 | Antwoorden-scan: wie wacht op jou in Google Chat, mail, Teams en Slack → kaarten op Antwoorden |
 | `morningPush` | elke dag 08:00 | één melding met de taken van vandaag |
 | `dueTimePush` | elke 5 minuten, 06:00 tot 22:00 | melding voor taken waarvan de tijd is aangebroken |
+| `scheduledReplies` | elke 5 minuten, dag en nacht | ingeplande antwoorden versturen (tab Antwoorden) |
 
 De code staat in `functions/`. Wat de koppelingen precies doen staat in `docs/koppelingen.md`.
 
