@@ -8,6 +8,7 @@
 
 import { LoginNeeded } from './errors';
 import { expire, getToken } from './gmail/auth';
+import { NoAnswer, READ_LIMITS, WRITE_LIMIT, within } from './gmail/limit';
 
 export interface Reminder {
   id: string;          // id van de agenda-afspraak
@@ -22,11 +23,16 @@ const MARK = 'Email-Client thread:';  // naam van de vroegere losse app; niet wi
 const cache = new Map<string, Reminder[]>();  // per account
 
 async function cal<T>(email: string, path: string, init: RequestInit = {}): Promise<T> {
-  const res = await fetch(API + path, { ...init, headers: { Authorization: `Bearer ${await getToken(email)}`, 'Content-Type': 'application/json' } });
+  const token = await getToken(email);
+  const [res, body] = await within(init.method ? WRITE_LIMIT : READ_LIMITS[1], async (signal) => {
+    const r = await fetch(API + path, { ...init, signal, headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' } })
+      .catch(() => { throw new NoAnswer(!!init.method); });
+    return [r, await r.text().catch(() => { throw new NoAnswer(!!init.method); })] as const;
+  }, !!init.method);
   // 403 = nog geen toestemming voor de agenda (nieuw sinds 2026-11-18): opnieuw inloggen vraagt die erbij.
   if (res.status === 401 || res.status === 403) { expire(email); throw new LoginNeeded(email); }
-  if (!res.ok) throw new Error(`Agenda ${res.status}: ${(await res.text()).slice(0, 200)}`);
-  return (res.status === 204 ? null : res.json()) as Promise<T>;
+  if (!res.ok) throw new Error(`Agenda ${res.status}: ${body.slice(0, 200)}`);
+  return (res.status === 204 ? null : JSON.parse(body)) as T;
 }
 
 interface Event {

@@ -6,6 +6,7 @@ import css from './mail.css?inline';
 import { htmlToText } from './gmail/parse';
 import { rawMessage } from './gmail/api';
 import { checkAccess, connectGoogle, type MailAccess } from './gmail/auth';
+import { NoAnswer } from './gmail/limit';
 import { draftFor, emptyDraft, outgoing, stripQuote, type Draft, type Mode } from './compose';
 import {
   MAX_SEND_BYTES, getVacation, setVacation, createDraft, createLabel, deleteDraft, getAttachment, updateDraft, getSignature, listLabels,
@@ -269,7 +270,8 @@ async function refreshListQuiet(force = false) {
   void loadCounts();
 }
 
-async function loadList() {
+/** `read` = false: het leesvak (open mail, schrijfvenster) blijft staan zoals het is. */
+async function loadList(read = true) {
   if (!S.account) return;
   const account = S.account, key = JSON.stringify(query());
   if (S.view === TODO && !S.q && !todoLabel()) { S.threads = []; S.listState = 'ready'; render(); return; }
@@ -278,7 +280,7 @@ async function loadList() {
   if (S.view === REMIND && !S.q) { S.threads = remindRows(account); S.listState = 'ready'; render(); return; }
   if (!S.threads.length) S.threads = knownList(account);
   const empty = !S.threads.length;
-  S.listState = 'loading'; S.error = ''; render();
+  S.listState = 'loading'; S.error = ''; render(read);
   // Kennen we deze lijst nog niet, dan komen de eerste mails in beeld zodra ze er zijn.
   const onPart = empty ? (part: ThreadSummary[]) => {
     if (S.account !== account || JSON.stringify(query()) !== key || S.listState !== 'loading') return;
@@ -340,13 +342,15 @@ async function loadRules() {
 }
 
 /** Mappen en handtekening; niet erg als dit mislukt. */
+let metaAgain = false;  // geen antwoord gekregen: straks vanzelf opnieuw, zonder foutmelding boven de lijst
 async function loadMeta() {
   if (!S.account) return;
   const account = S.account;
   const [labels, sig, rems, vac] = await Promise.allSettled([listLabels(account), getSignature(account), R.load(account), getVacation(account)]);
   if (S.account !== account) return;
   if (vac.status === 'fulfilled') S.vacation = vac.value;
-  if (rems.status === 'rejected') fail(rems.reason);
+  metaAgain = [labels, sig, rems, vac].some((r) => r.status === 'rejected' && r.reason instanceof NoAnswer);
+  if (rems.status === 'rejected') { if (!(rems.reason instanceof NoAnswer)) fail(rems.reason); }
   else { fireDue(); if (S.view === REMIND && !S.q) loadList(); }
   if (labels.status === 'fulfilled') S.labels = labels.value;
   if (sig.status === 'fulfilled') S.sig = sig.value;
@@ -1813,11 +1817,19 @@ export function mountMail(el: HTMLElement, h: MailHooks, theme: string): () => v
   root.addEventListener('pointerdown', on_pointerdown);
   root.addEventListener('focusout', on_focusout);
   document.addEventListener('keydown', on_keydown);
+  // Lukte ophalen niet (geen verbinding), dan vanzelf opnieuw: anders blijft de foutmelding staan tot je zelf klikt.
+  const recover = () => {
+    if (document.hidden || S.needLogin) return;
+    if (!S.account) { if (access && !access.ok && access.reason === 'error') void start(); }
+    else if (S.listState === 'error' && liveList() && !S.sel) void loadList(false);
+    if (S.account && metaAgain) { metaAgain = false; void loadMeta(); }
+  };
   // Terug in het venster (ander tabblad of andere app): meteen bijwerken wat er elders gelezen of binnengekomen is.
-  const onVisible = () => { if (!document.hidden) { fireDue(); void refreshListQuiet(); void loadCounts(); } };
+  const onVisible = () => { if (!document.hidden) { fireDue(); recover(); void refreshListQuiet(); void loadCounts(); } };
   document.addEventListener('visibilitychange', onVisible);
   window.addEventListener('focus', onVisible);
-  const timer = window.setInterval(() => { fireDue(); void loadCounts(); if (!document.hidden) void refreshListQuiet(); }, 30_000);
+  window.addEventListener('online', recover);
+  const timer = window.setInterval(() => { fireDue(); recover(); void loadCounts(); if (!document.hidden) void refreshListQuiet(); }, 30_000);
   // Bij wisselen tussen breed en smal: smal de open thread laten zien, anders de lijst.
   let wasNarrow = narrow();
   const ro = new ResizeObserver(() => {
@@ -1847,6 +1859,7 @@ export function mountMail(el: HTMLElement, h: MailHooks, theme: string): () => v
     document.removeEventListener('keydown', on_keydown);
     document.removeEventListener('visibilitychange', onVisible);
     window.removeEventListener('focus', onVisible);
+    window.removeEventListener('online', recover);
     clearInterval(timer);
     ro.disconnect();
     clearTimeout(toastTimer);

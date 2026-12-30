@@ -4,6 +4,7 @@ import { attachments, bodyHtml, bodyText, header, htmlToText, inlineParts, perso
 import { splitForward, toFilter, toRule, type RawFilter, type Rule, type RuleSpec } from './rules';
 import { buildContacts, type Contact } from '../contacts';
 import { createQueue, type QueueOptions } from './queue';
+import { NoAnswer, READ_LIMITS, WRITE_LIMIT, within } from './limit';
 import { clearThreads, drop, dropDraft, peek, put, ticket } from '../threadStore';
 
 const BASE = 'https://gmail.googleapis.com/gmail/v1/users/me';
@@ -16,25 +17,40 @@ const BASE = 'https://gmail.googleapis.com/gmail/v1/users/me';
  */
 const queue = createQueue(4, 2);
 interface GmailInit extends RequestInit, QueueOptions {
+  limit?: number;  // eigen tijdslimiet in ms (grote bijlage)
   once?: boolean;  // bij "te druk" niet blijven proberen (vooraf ophalen: dan maar niet)
 }
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const BACKOFF = [1000, 2000, 4000, 8000, 16000];  // samen ruim een halve minuut
 
-async function gmail<T>(email: string, path: string, { low, first, tag, once, ...init }: GmailInit = {}, retry = true): Promise<T> {
+async function gmail<T>(email: string, path: string, { low, first, tag, once, limit, ...init }: GmailInit = {}, retry = true): Promise<T> {
+  const reading = !init.method;
+  let silent = 0;  // pogingen zonder antwoord
   for (let attempt = 0; ; attempt++) {
-    const res = await queue.run(async () => fetch(BASE + path, {
-      ...init,
-      headers: { Authorization: `Bearer ${await getToken(email)}`, 'Content-Type': 'application/json' },
-    }), { low, first, tag });
+    let res: Response, body: string;
+    try {
+      [res, body] = await queue.run(async () => {
+        const token = await getToken(email);
+        return within(limit ?? (reading ? READ_LIMITS[silent] : WRITE_LIMIT), async (signal) => {
+          const r = await fetch(BASE + path, { ...init, signal, headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' } })
+            .catch(() => { throw new NoAnswer(!reading); });
+          return [r, await r.text().catch(() => { throw new NoAnswer(!reading); })] as const;
+        }, !reading);
+      }, { low, first, tag });
+    } catch (e) {
+      // Alleen lezen proberen we opnieuw: bij versturen weten we niet of het toch gelukt is.
+      if (!(e instanceof NoAnswer) || !reading || once || ++silent >= READ_LIMITS.length) throw e;
+      attempt--;
+      await sleep(1000 * silent);  // meteen geweigerd (geen wifi): even adempauze
+      continue;
+    }
     if (res.status === 401) {
       expire(email);
       // Met een server-sessie haalt getToken stil een nieuw toegangsbewijs; één keer opnieuw proberen.
-      if (retry && serverSession(email)) return gmail<T>(email, path, { ...init, low, first, tag, once }, false);
+      if (retry && serverSession(email)) return gmail<T>(email, path, { ...init, low, first, tag, once, limit }, false);
       throw new LoginNeeded(email);
     }
-    if (res.ok) return res.json() as Promise<T>;
-    const body = await res.text();
+    if (res.ok) return JSON.parse(body) as T;
     const busy = res.status === 429 || res.status === 503 || /quota exceeded|rateLimitExceeded|userRateLimitExceeded/i.test(body);
     if (busy && !once && attempt < BACKOFF.length) {
       const after = Number(res.headers.get('Retry-After')) * 1000;
@@ -295,7 +311,7 @@ export async function getThread(email: string, id: string, init: GmailInit = {})
 
 /** Inhoud van een bijlage als bytes. */
 export async function getAttachment(email: string, messageId: string, id: string): Promise<Uint8Array> {
-  const { data } = await gmail<{ data: string }>(email, `/messages/${messageId}/attachments/${id}`);
+  const { data } = await gmail<{ data: string }>(email, `/messages/${messageId}/attachments/${id}`, { limit: WRITE_LIMIT });
   const bin = atob(data.replace(/-/g, '+').replace(/_/g, '/'));
   return Uint8Array.from(bin, (c) => c.charCodeAt(0));
 }

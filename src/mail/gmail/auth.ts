@@ -6,6 +6,11 @@
 
 import { apiCall, ServerError } from '../../data/server'
 import { LoginNeeded } from '../errors'
+import { NoAnswer, within } from './limit'
+
+// De server moet soms eerst opstarten. Het toegangsbewijs proberen we vanzelf opnieuw, dus daar mag het korter.
+const STATUS_LIMIT = 20_000
+const TOKEN_LIMIT = 12_000
 
 interface MailToken { accessToken: string; expiresAt: string; email: string }
 interface GoogleStatus { configured: boolean; connected: boolean; email?: string; needsReauth?: boolean; mail?: boolean }
@@ -25,7 +30,7 @@ export function checkAccess(): Promise<MailAccess> {
 
 async function askAccess(): Promise<MailAccess> {
   try {
-    const s = await apiCall<GoogleStatus>('/google/status')
+    const s = await within(STATUS_LIMIT, (signal) => apiCall<GoogleStatus>('/google/status', { signal }))
     if (!s.configured) return { ok: false, reason: 'not_configured' }
     if (!s.connected || !s.email) return { ok: false, reason: 'not_connected' }
     if (s.needsReauth) return { ok: false, reason: 'reauth', email: s.email }
@@ -49,11 +54,12 @@ export async function getToken(email: string): Promise<string> {
 
 async function fetchToken(email: string): Promise<string> {
   try {
-    const t = await apiCall<MailToken>('/google/token')
+    const t = await within(TOKEN_LIMIT, (signal) => apiCall<MailToken>('/google/token', { signal }))
     cached = { email: t.email, token: t.accessToken, expires: new Date(t.expiresAt).getTime() }
     return t.accessToken
   } catch (e) {
     if (e instanceof ServerError && (e.code === 'google_reauth' || e.code === 'google_not_connected' || e.code === 'google_mail_scope')) throw new LoginNeeded(email)
+    if (e instanceof ServerError && e.code === 'offline') throw new NoAnswer()
     throw e
   }
 }
