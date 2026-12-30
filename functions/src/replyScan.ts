@@ -11,7 +11,7 @@ import { CHAT_DAYS, chatAnswered, chatCards, lastOtherAt, pool, readChats, readF
 import { HttpError } from './errors'
 import { hasChat, hasMail } from './google'
 import type { GmailThread, GoogleApi } from './googleApi'
-import { MAIL_DAYS, MAIL_QUERY, MAX_MAIL_THREADS, NOTICE_DAYS, SENT_QUERY, followUpCandidate, followUpCard, liveMessages, mailAnswered, mailCard, mergeNotices, noticeCards, pendingMessage, quietCard, quietKind, triageThread } from './mailScan'
+import { MAIL_DAYS, MAIL_QUERY, MAX_MAIL_THREADS, NOTICE_DAYS, liveMessages, mailAnswered, mailCard, mergeNotices, noticeCards, pendingMessage, quietCard, quietKind, triageThread } from './mailScan'
 import type { Repo } from './repo'
 
 const DAY = 86_400_000
@@ -124,33 +124,6 @@ async function readMail(api: GoogleApi, me: string, now: number, onError?: (e: u
   return { cards: [...cards, ...mergeNotices(notices)], threads, cutoff: mailCutoff }
 }
 
-/** Hooguit zoveel verzonden threads nakijken, en zoveel met tekst ophalen, voor Opvolgen. */
-const MAX_SENT = 100
-const MAX_FOLLOW_UP_FULL = 25
-
-/** Verzonden mail waarop na een paar werkdagen nog geen antwoord kwam (groep Opvolgen). */
-async function readFollowUps(api: GoogleApi, me: string, now: number, onError?: (e: unknown) => void): Promise<IncomingReply[]> {
-  const ids = await api.listMailThreads(SENT_QUERY, MAX_SENT)
-  const meta = await pool(ids, MAIL_CONCURRENCY, async (id) => {
-    try {
-      return await api.getMailThread(id, 'metadata')
-    } catch (e) {
-      onError?.(e)
-      return null
-    }
-  })
-  const wanted = meta.filter((th): th is GmailThread => !!th && followUpCandidate(th, me, now)).slice(0, MAX_FOLLOW_UP_FULL)
-  const full = await pool(wanted, MAIL_CONCURRENCY, async (th) => {
-    try {
-      return await api.getMailThread(th.id, 'full')
-    } catch (e) {
-      onError?.(e)
-      return null
-    }
-  })
-  return full.map((th) => (th ? followUpCard(th, me, now) : null)).filter((c): c is IncomingReply => c !== null)
-}
-
 const sameText = (a: string, b: string) => a.replace(/\s+/g, ' ').trim().slice(0, 80) === b.replace(/\s+/g, ' ').trim().slice(0, 80)
 
 /**
@@ -224,6 +197,12 @@ async function closeAnswered(
   let rechecked = 0
   for (const r of ctx.before) {
     if (r.status !== 'open' || ctx.touched.has(`${r.channel}|${r.externalId}`)) continue
+    if (r.followUp && !r.snoozeUntil) {
+      // Herinneringen aan eigen mails horen niet op Antwoorden (Nino, 2026-12-30): oude kaarten gaan dicht.
+      await repo.saveReply(uid, { ...r, ...closing('me', 'herinneringen staan niet meer op Antwoorden', ctx.stamp), updatedAt: ctx.stamp })
+      closed++
+      continue
+    }
     let answered = false
     if (r.channel === 'gchat' && ctx.chat) answered = chatAnswered(r, ctx.chat, ctx.meId, ctx.myReactions)
     if (r.channel === 'mail' && ctx.mail) {
@@ -237,16 +216,6 @@ async function closeAnswered(
         } catch (e) {
           onError?.(e)
         }
-      }
-      if (r.followUp) {
-        // Opvolgen: dicht zodra er na jouw laatste mail een antwoord van een ander staat.
-        const last = thread ? liveMessages(thread).at(-1) : undefined
-        const mineAt = r.messages.filter((m) => m.mine).at(-1)?.at ?? ''
-        if (last && Number(last.internalDate ?? 0) > Date.parse(mineAt || '0') && !last.labelIds?.includes('SENT')) {
-          await repo.saveReply(uid, { ...r, ...closing('answered', 'er kwam antwoord op je mail', ctx.stamp), updatedAt: ctx.stamp })
-          closed++
-        }
-        continue
       }
       answered = !!thread && mailAnswered(thread, ctx.meEmail, lastOtherAt(r))
       if (!answered && thread && readThisRound && !r.draft) answered = !pendingMessage(liveMessages(thread), ctx.meEmail, ctx.mail.cutoff)
@@ -303,14 +272,6 @@ export async function runReplyScan(deps: ScanDeps, uid: string): Promise<ReplySc
       try {
         mail = await readMail(api, conn.email, now, deps.onError)
         cards.push(...mail.cards)
-        const inbox = new Set(mail.cards.map((c) => c.target.threadId))
-        try {
-          // Opvolgen: een thread die al als gewone kaart binnenkwam, gaat voor.
-          cards.push(...(await readFollowUps(api, conn.email, now, deps.onError)).filter((c) => !inbox.has(c.target.threadId)))
-        } catch (e) {
-          deps.onError?.(e)
-          problems.push(`Opvolgen: ${message(e)}`)
-        }
       } catch (e) {
         deps.onError?.(e)
         problems.push(`Mail: ${message(e)}`)

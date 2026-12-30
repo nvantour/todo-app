@@ -342,23 +342,6 @@ function seedReplies(stamp: string): Reply[] {
         { id: 'ID61', status: 'Development', live: '2027-01-19' },
       ],
     },
-    // Opvolgen: jouw vraag zonder antwoord (scan, uit Verzonden).
-    {
-      ...base,
-      id: 'r-opvolgen',
-      channel: 'mail',
-      title: 'Cijfers ID66',
-      who: 'Bram (Transavia)',
-      url: null,
-      target: { threadId: 'voorbeeld-opvolgen' },
-      externalId: 'gmail:voorbeeld-opvolgen',
-      messages: [{ author: 'Nino', text: 'Hoi Bram, kun je de cijfers van ID66 sturen?', at: '2026-12-11T10:00:00Z', mine: true }],
-      draft: 'Hoi Bram,\n\nKleine herinnering: lukt het om de cijfers van ID66 deze week te sturen?\n\nGroet,\nNino',
-      reason: 'Je vroeg Bram iets op vr 11 dec; nog geen antwoord.',
-      group: 'opvolgen',
-      followUp: true,
-      tests: [{ id: 'ID66', status: 'Analyse (after)' }],
-    },
     // Weggezet met Herinner me (komt later terug).
     {
       ...base,
